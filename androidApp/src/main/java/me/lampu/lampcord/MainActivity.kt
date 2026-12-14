@@ -6,18 +6,22 @@ import android.content.pm.PackageManager
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
+import android.view.animation.DecelerateInterpolator
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import me.lampu.lampcord.shared.oauth.OAuthAuthorizationHandler
 import me.lampu.lampcord.shared.oauth.OAuthRequestSource
 import me.lampu.lampcord.shared.state.ChannelNavigator
 import me.lampu.lampcord.shared.state.DiscordLinkHandler
 import me.lampu.lampcord.shared.state.NavigationStore
 import me.lampu.lampcord.shared.ui.App
+import me.lampu.lampcord.shared.ui.StartupGate
 import org.koin.core.context.GlobalContext
 
 open class MainActivity : ComponentActivity() {
@@ -28,6 +32,8 @@ open class MainActivity : ComponentActivity() {
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // Must run before super.onCreate: it swaps the launch theme for the app theme.
+        if (!isBubble) installStartupSplash()
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
@@ -42,6 +48,38 @@ open class MainActivity : ComponentActivity() {
         }
         handleNotificationIntent(intent)
         handleDeepLink(intent)
+    }
+
+    /**
+     * Keeps the launcher-icon splash up until the first real screen (chat with its messages,
+     * login or onboarding) has drawn, capped at [SPLASH_MAX_HOLD_MS], then fades it out. When the
+     * process is already warm the app is ready and nothing is held.
+     */
+    private fun installStartupSplash() {
+        val splash = installSplashScreen()
+        if (StartupGate.isReady) return
+        val shownAt = SystemClock.uptimeMillis()
+        StartupGate.holdingSplash = true
+        splash.setKeepOnScreenCondition {
+            val hold = !StartupGate.isReady && SystemClock.uptimeMillis() - shownAt < SPLASH_MAX_HOLD_MS
+            if (!hold) StartupGate.holdingSplash = false
+            hold
+        }
+        splash.setOnExitAnimationListener { provider ->
+            StartupGate.holdingSplash = false
+            runCatching {
+                provider.iconView.animate()
+                    .scaleX(1.08f).scaleY(1.08f)
+                    .setDuration(SPLASH_EXIT_MS)
+                    .start()
+            }
+            provider.view.animate()
+                .alpha(0f)
+                .setDuration(SPLASH_EXIT_MS)
+                .setInterpolator(DecelerateInterpolator())
+                .withEndAction { provider.remove() }
+                .start()
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -95,5 +133,10 @@ open class MainActivity : ComponentActivity() {
         if (koin.get<DiscordLinkHandler>().open(data.toString())) {
             intent.data = null
         }
+    }
+
+    private companion object {
+        const val SPLASH_MAX_HOLD_MS = 2_500L
+        const val SPLASH_EXIT_MS = 200L
     }
 }

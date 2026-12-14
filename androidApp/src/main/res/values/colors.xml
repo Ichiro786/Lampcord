@@ -9,4 +9,5 @@
     <color name="white">#FFFFFFFF</color>
     <color name="ic_launcher_background">#FF604100</color>
     <color name="notification_accent">#5865F2</color>
+    <color name="splash_background">#FFFFFFFF</color>
 </resources>

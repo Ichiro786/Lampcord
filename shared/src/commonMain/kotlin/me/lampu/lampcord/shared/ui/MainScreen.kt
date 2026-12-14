@@ -51,6 +51,10 @@ fun MainScreen(
     }
 
     if (showOnboarding) {
+        LaunchedEffect(Unit) {
+            withFrameNanos { }
+            StartupGate.markReady()
+        }
         OnboardingScreen(
             onCompleted = { showOnboarding = false }
         )
@@ -72,6 +76,32 @@ fun MainScreen(
             } else ""
         }
 
+        // The first real screen is the restored chat once its messages are in (or failed to
+        // load), the Friends/Mentions view, or the login screen. Until then a platform launch
+        // screen may keep covering the app (capped by the platform). The restored channel is
+        // picked asynchronously after READY, so "no channel yet" does not count as ready.
+        val activeMessages by messageStore.messages.collectAsState()
+        val loadingHistory by messageStore.isLoadingHistory.collectAsState()
+        var sawHistoryLoad by remember { mutableStateOf(false) }
+        LaunchedEffect(loadingHistory) { if (loadingHistory) sawHistoryLoad = true }
+        val hasToken = Settings.shared.discordToken.isNotBlank()
+        val firstScreenReady = if (navigationStore.isConnected) {
+            navigationStore.isFriendsSelected || navigationStore.isMentionsSelected ||
+                activeMessages.isNotEmpty() || (sawHistoryLoad && !loadingHistory)
+        } else {
+            !navigationStore.isConnecting && !hasToken
+        }
+        if (firstScreenReady && !StartupGate.isReady) {
+            LaunchedEffect(Unit) {
+                // Let that screen draw once before the launch screen goes away.
+                withFrameNanos { }
+                StartupGate.markReady()
+            }
+        }
+        // Whether the connecting spinner was ever on screen; if it never was (a launch screen
+        // covered it), the first screen appears without a cross-fade from a blank surface.
+        var spinnerShown by remember { mutableStateOf(false) }
+
         // Desktop layouts show the call in the sidebar instead
         val hasVoiceBar = voiceStore.activeChannel != null &&
             !me.lampu.lampcord.shared.ui.baseplates.usesDesktopBaseplate(maxWidth)
@@ -92,7 +122,7 @@ fun MainScreen(
                 modifier = Modifier.weight(1f),
                 targetState = navigationStore.isConnected to navigationStore.isConnecting,
                 transitionSpec = {
-                    if (reduceMotion) {
+                    if (reduceMotion || !spinnerShown) {
                         EnterTransition.None togetherWith ExitTransition.None
                     } else {
                         fadeIn(tween(300)).togetherWith(fadeOut(tween(300)))
@@ -115,14 +145,18 @@ fun MainScreen(
                             modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface),
                             contentAlignment = Alignment.Center
                         ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                ContainedLoadingIndicator(modifier = Modifier.size(48.dp))
-                                Spacer(Modifier.height(16.dp))
-                                Text(
-                                    text = loadingMessage,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                            // Under a launch screen nothing is drawn: the splash is the loading state.
+                            if (!StartupGate.holdingSplash) {
+                                SideEffect { spinnerShown = true }
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    ContainedLoadingIndicator(modifier = Modifier.size(48.dp))
+                                    Spacer(Modifier.height(16.dp))
+                                    Text(
+                                        text = loadingMessage,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
                         }
                     }
