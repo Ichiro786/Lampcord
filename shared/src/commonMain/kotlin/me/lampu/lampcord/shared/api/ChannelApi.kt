@@ -11,17 +11,23 @@ import io.ktor.client.request.request
 import io.ktor.client.request.setBody
 import io.ktor.http.HttpMethod
 import io.ktor.client.request.setBody
+import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.contentType
 import io.ktor.http.isSuccess
 import io.ktor.client.statement.bodyAsText
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -33,6 +39,8 @@ import me.lampu.lampcord.shared.model.OnboardingPrompt
 import me.lampu.lampcord.shared.model.ThreadListResponse
 import me.lampu.lampcord.shared.utils.Logging
 import me.lampu.lampcord.shared.utils.getCurrentTimeMillis
+
+private const val COMPLETED_ONBOARDING_FLAG = 1 shl 1
 
 class ChannelApi(private val rest: RestClient) {
 
@@ -145,15 +153,68 @@ class ChannelApi(private val rest: RestClient) {
         return try {
             val response = rest.httpClient.patch("${rest.apiBase}/channels/$channelId") {
                 standardHeaders(rest)
-                val body = mutableMapOf<String, Any?>()
-                if (name != null) body["name"] = name
-                if (topic != null) body["topic"] = topic
-                if (nsfw != null) body["nsfw"] = nsfw
-                setBody(body)
+                contentType(ContentType.Application.Json)
+                setBody(buildJsonObject {
+                    if (name != null) put("name", name)
+                    if (topic != null) put("topic", topic)
+                    if (nsfw != null) put("nsfw", nsfw)
+                })
             }
             response.status.isSuccess()
         } catch (e: Exception) {
             false
+        }
+    }
+
+    suspend fun joinThread(threadId: String): Boolean {
+        return try {
+            rest.httpClient.put("${rest.apiBase}/channels/$threadId/thread-members/@me") {
+                standardHeaders(rest)
+            }.status.isSuccess()
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            Logging.e("Threads", "Error joining thread: ${e.message}")
+            false
+        }
+    }
+
+    suspend fun leaveThread(threadId: String): Boolean {
+        return try {
+            rest.httpClient.delete("${rest.apiBase}/channels/$threadId/thread-members/@me") {
+                standardHeaders(rest)
+            }.status.isSuccess()
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            Logging.e("Threads", "Error leaving thread: ${e.message}")
+            false
+        }
+    }
+
+    suspend fun updateThread(
+        threadId: String,
+        name: String? = null,
+        archived: Boolean? = null,
+        locked: Boolean? = null,
+        appliedTags: List<String>? = null
+    ): Channel? {
+        return try {
+            val response = rest.httpClient.patch("${rest.apiBase}/channels/$threadId") {
+                standardHeaders(rest)
+                contentType(ContentType.Application.Json)
+                setBody(buildJsonObject {
+                    if (name != null) put("name", name)
+                    if (archived != null) put("archived", archived)
+                    if (locked != null) put("locked", locked)
+                    if (appliedTags != null) {
+                        put("applied_tags", buildJsonArray { appliedTags.forEach { add(it) } })
+                    }
+                })
+            }
+            if (response.status.isSuccess()) response.body() else null
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            Logging.e("Thread", "Error updating thread: ${e.message}")
+            null
         }
     }
 
@@ -164,6 +225,31 @@ class ChannelApi(private val rest: RestClient) {
             }
             response.status.isSuccess()
         } catch (e: Exception) {
+            false
+        }
+    }
+
+    suspend fun pinDmChannel(channelId: String): Boolean {
+        return try {
+            val response = rest.httpClient.put("${rest.apiBase}/users/@me/channels/pins/$channelId") {
+                standardHeaders(rest)
+                contentType(ContentType.Application.Json)
+            }
+            response.status.isSuccess()
+        } catch (e: Exception) {
+            Logging.e("Channel", "Error pinning DM: ${e.message}")
+            false
+        }
+    }
+
+    suspend fun unpinDmChannel(channelId: String): Boolean {
+        return try {
+            val response = rest.httpClient.delete("${rest.apiBase}/users/@me/channels/pins/$channelId") {
+                standardHeaders(rest)
+            }
+            response.status.isSuccess()
+        } catch (e: Exception) {
+            Logging.e("Channel", "Error unpinning DM: ${e.message}")
             false
         }
     }
@@ -195,15 +281,22 @@ class ChannelApi(private val rest: RestClient) {
         }
     }
 
-    suspend fun createInvite(channelId: String): me.lampu.lampcord.shared.model.Invite? {
+    suspend fun createInvite(
+        channelId: String,
+        maxAge: Int = 604800,
+        maxUses: Int = 0,
+        temporary: Boolean = false,
+        unique: Boolean = true,
+    ): me.lampu.lampcord.shared.model.Invite? {
         return try {
             val response = rest.httpClient.post("${rest.apiBase}/channels/$channelId/invites") {
                 standardHeaders(rest)
                 contentType(ContentType.Application.Json)
                 setBody(buildJsonObject {
-                    put("max_age", 604800)
-                    put("max_uses", 0)
-                    put("unique", true)
+                    put("max_age", maxAge)
+                    put("max_uses", maxUses)
+                    put("temporary", temporary)
+                    put("unique", unique)
                 })
             }
             if (response.status.isSuccess()) response.body() else null
@@ -226,13 +319,26 @@ class ChannelApi(private val rest: RestClient) {
         }
     }
 
-    suspend fun searchThreads(channelId: String, limit: Int = 25): ThreadListResponse? {
+    suspend fun searchThreads(
+        channelId: String,
+        limit: Int = 25,
+        name: String? = null,
+        archived: Boolean? = null,
+        offset: Int = 0,
+    ): ThreadListResponse? {
         return try {
             rest.httpClient.get("${rest.apiBase}/channels/$channelId/threads/search") {
                 standardHeaders(rest)
                 parameter("limit", limit)
-                parameter("sort_by", "last_message_at")
-                parameter("sort_order", "desc")
+                parameter("tag_setting", "match_some")
+                if (name != null) {
+                    parameter("name", name)
+                } else if (archived == true) {
+                    parameter("archived", true)
+                    parameter("sort_by", "last_message_time")
+                    parameter("sort_order", "desc")
+                    parameter("offset", offset)
+                }
             }.body()
         } catch (e: Exception) {
             if (e is CancellationException) throw e
@@ -274,6 +380,22 @@ class ChannelApi(private val rest: RestClient) {
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             Logging.e("Guild", "Error fetching guild onboarding: ${e.message}")
+            null
+        }
+    }
+
+    suspend fun hasCompletedOnboarding(guildId: String): Boolean? {
+        return try {
+            val response = rest.httpClient.get("${rest.apiBase}/users/@me/guilds/$guildId/member") {
+                standardHeaders(rest)
+            }
+            if (!response.status.isSuccess()) return null
+            val body = json.decodeFromString<JsonElement>(response.body<String>()).jsonObject
+            val flags = body["flags"]?.jsonPrimitive?.intOrNull ?: return null
+            (flags and COMPLETED_ONBOARDING_FLAG) != 0
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            Logging.e("Guild", "Error fetching onboarding status: ${e.message}")
             null
         }
     }
@@ -330,6 +452,21 @@ class ChannelApi(private val rest: RestClient) {
         }
     }
 
+    suspend fun getPinnedMessagesPage(channelId: String, limit: Int = 50, before: String? = null): JsonElement? {
+        return try {
+            val response = rest.httpClient.get("${rest.apiBase}/channels/$channelId/messages/pins") {
+                standardHeaders(rest)
+                parameter("limit", limit.coerceIn(1, 50))
+                if (before != null) parameter("before", before)
+            }
+            if (response.status.isSuccess()) response.body() else null
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            Logging.e("Pinned", "Error fetching pinned messages page: ${e.message}")
+            null
+        }
+    }
+
     suspend fun pinMessage(channelId: String, messageId: String): Boolean {
         return try {
             val response = rest.httpClient.put("${rest.apiBase}/channels/$channelId/pins/$messageId") {
@@ -367,20 +504,50 @@ class ChannelApi(private val rest: RestClient) {
         }
     }
 
-    suspend fun ackMessage(channelId: String, messageId: String): Boolean {
-        return try {
-            val response = rest.httpClient.post("${rest.apiBase}/channels/$channelId/messages/$messageId/ack") {
-                standardHeaders(rest)
-                contentType(ContentType.Application.Json)
-                setBody(buildJsonObject { put("token", JsonNull) })
+    suspend fun ackMessage(
+        channelId: String,
+        messageId: String,
+        token: String? = null,
+        lastViewed: Int? = null,
+        flags: Int? = null,
+    ): String? {
+        var lastError: Exception? = null
+        for (attempt in 0 until 3) {
+            try {
+                val response = rest.httpClient.post("${rest.apiBase}/channels/$channelId/messages/$messageId/ack") {
+                    standardHeaders(rest)
+                    contentType(ContentType.Application.Json)
+                    setBody(buildJsonObject {
+                        put("token", token?.let { JsonPrimitive(it) } ?: JsonNull)
+                        put("last_viewed", lastViewed ?: defaultLastViewed())
+                        if (flags != null) put("flags", flags)
+                    })
+                }
+                if (!response.status.isSuccess()) {
+                    lastError = null
+                    Logging.e("Message", "Ack failed ${response.status}: ${runCatching { response.bodyAsText() }.getOrDefault("")}")
+                    return null
+                }
+                return runCatching {
+                    response.bodyAsText()
+                        .takeIf { it.isNotBlank() }
+                        ?.let { json.parseToJsonElement(it).jsonObject["token"] }
+                        ?.let { it as? JsonPrimitive }
+                        ?.contentOrNull
+                }.getOrNull()
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                lastError = e
+                if (attempt < 2) delay(((attempt + 1) * 2000).toLong())
             }
-            response.status.isSuccess()
-        } catch (e: Exception) {
-            if (e is CancellationException) throw e
-            Logging.e("Message", "Error acking message: ${e.message}")
-            false
         }
+        Logging.e("Message", "Error acking message: ${lastError?.message}")
+        return null
     }
+
+    private fun defaultLastViewed(): Int =
+        ((getCurrentTimeMillis() - 1420070400000L) / 86_400_000L)
+            .coerceAtLeast(0L).toInt()
 
     suspend fun ackBulk(readStates: Map<String, String>): Boolean {
         if (readStates.isEmpty()) return true
@@ -394,6 +561,7 @@ class ChannelApi(private val rest: RestClient) {
                             add(buildJsonObject {
                                 put("channel_id", channelId)
                                 put("message_id", messageId)
+                                put("read_state_type", 0)
                             })
                         }
                     })
@@ -406,6 +574,102 @@ class ChannelApi(private val rest: RestClient) {
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             Logging.e("Message", "Error bulk-acking read states: ${e.message}")
+            false
+        }
+    }
+
+    suspend fun createGroupDm(recipientIds: List<String>): Channel? {
+        return try {
+            val response = rest.httpClient.post("${rest.apiBase}/users/@me/channels") {
+                standardHeaders(rest)
+                contentType(ContentType.Application.Json)
+                setBody(buildJsonObject {
+                    put("recipients", buildJsonArray { recipientIds.forEach { add(it) } })
+                })
+            }
+            if (response.status.isSuccess()) response.body() else null
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            Logging.e("DM", "Error creating group DM: ${e.message}")
+            null
+        }
+    }
+
+    suspend fun createGuildChannel(
+        guildId: String,
+        name: String,
+        type: Int,
+        parentId: String? = null,
+        topic: String? = null,
+    ): Channel? {
+        return try {
+            val response = rest.httpClient.post("${rest.apiBase}/guilds/$guildId/channels") {
+                standardHeaders(rest)
+                contentType(ContentType.Application.Json)
+                setBody(buildJsonObject {
+                    put("name", name)
+                    put("type", type)
+                    if (parentId != null) put("parent_id", parentId) else put("parent_id", JsonNull)
+                    if (topic != null) put("topic", topic)
+                })
+            }
+            if (response.status.isSuccess()) response.body() else null
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            Logging.e("Channel", "Error creating guild channel: ${e.message}")
+            null
+        }
+    }
+
+    suspend fun editPermissionOverwrite(
+        channelId: String,
+        overwriteId: String,
+        type: Int,
+        allow: String? = null,
+        deny: String? = null,
+    ): Boolean {
+        return try {
+            val response = rest.httpClient.put("${rest.apiBase}/channels/$channelId/permissions/$overwriteId") {
+                standardHeaders(rest)
+                contentType(ContentType.Application.Json)
+                setBody(buildJsonObject {
+                    put("type", type)
+                    if (allow != null) put("allow", allow)
+                    if (deny != null) put("deny", deny)
+                })
+            }
+            response.status.isSuccess()
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            Logging.e("Channel", "Error editing permission overwrite: ${e.message}")
+            false
+        }
+    }
+
+    suspend fun deletePermissionOverwrite(channelId: String, overwriteId: String): Boolean {
+        return try {
+            val response = rest.httpClient.delete("${rest.apiBase}/channels/$channelId/permissions/$overwriteId") {
+                standardHeaders(rest)
+            }
+            response.status.isSuccess()
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            Logging.e("Channel", "Error deleting permission overwrite: ${e.message}")
+            false
+        }
+    }
+
+    suspend fun ackPins(channelId: String): Boolean {
+        return try {
+            val response = rest.httpClient.post("${rest.apiBase}/channels/$channelId/pins/ack") {
+                standardHeaders(rest)
+                contentType(ContentType.Application.Json)
+                setBody(buildJsonObject {})
+            }
+            response.status.isSuccess()
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            Logging.e("Channel", "Error acking pins: ${e.message}")
             false
         }
     }

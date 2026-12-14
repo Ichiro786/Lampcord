@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+
 package me.lampu.lampcord.shared.ui.components.guilds
 
 import androidx.compose.foundation.layout.Box
@@ -9,7 +11,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.Icon
+import me.lampu.lampcord.shared.ui.icons.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -39,6 +41,7 @@ import me.lampu.lampcord.shared.state.ProfileStore
 import me.lampu.lampcord.shared.state.SettingsStore
 import me.lampu.lampcord.shared.state.UserGuildSettingsStore
 import me.lampu.lampcord.shared.state.UserStore
+import me.lampu.lampcord.shared.ui.baseplates.GuildIndicatorStyle
 import me.lampu.lampcord.shared.ui.baseplates.RegularGuildItem
 import me.lampu.lampcord.shared.ui.LocalCurrentUser
 import me.lampu.lampcord.shared.ui.components.*
@@ -69,7 +72,11 @@ fun GuildIcon(
     onDragEnd: () -> Unit = {},
     onDragCancel: () -> Unit = {},
     isDragging: Boolean = false,
-    dragOffset: Float = 0f
+    dragOffset: Float = 0f,
+    horizontalDrag: Boolean = false,
+    tooltipAnchor: TooltipAnchorPosition = TooltipAnchorPosition.End,
+    indicatorStyle: GuildIndicatorStyle = GuildIndicatorStyle.FLOATING,
+    unreadOnLeft: Boolean = true
 ) {
     val canArrange = getPlatformName() == "android"
     var contextMenuRequest by remember { mutableStateOf(0) }
@@ -91,7 +98,9 @@ fun GuildIcon(
 
     val isMuted = remember(guild.id, guildSettings) { userGuildSettingsStore.isGuildMuted(guild.id) }
     
-    val isUnread = guildStore.guildUnreadState(guild.id).value
+    // Muted servers never show the unread pill, matching Discord/TSX.
+    val rawUnread by guildStore.guildUnreadState(guild.id)
+    val isUnread = rawUnread && !isMuted
     val mentionCount = guildStore.guildMentionCountState(guild.id).value
 
     var showMuteDialog by remember { mutableStateOf(false) }
@@ -100,31 +109,31 @@ fun GuildIcon(
     val errorColor = MaterialTheme.colorScheme.error
     val contextMenuItems = remember(guild, isSelected, settingsStore.userSettings, isMuted, errorColor) {
         val items = mutableListOf(
-            ContextMenuItem(if (isMuted) "Unmute Server" else "Mute Server", if (isMuted) Icons.Filled.Notifications else Icons.AutoMirrored.Filled.VolumeOff, onClick = {
+            ContextMenuItem(if (isMuted) "Unmute Server" else "Mute Server", { if (isMuted) Icons.Filled.Notifications() else Icons.AutoMirrored.Filled.VolumeOff() }, onClick = {
                 if (isMuted) {
                     guildStore.unmuteGuild(guild.id)
                 } else {
                     showMuteDialog = true
                 }
             }, group = "Primary"),
-            ContextMenuItem("Mark as Read", Icons.Filled.Check, onClick = { guildStore.markGuildAsRead(guild.id) }, group = "Primary"),
-            ContextMenuItem("Edit Profile", Icons.Filled.AccountCircle, onClick = {
+            ContextMenuItem("Mark as Read", { Icons.Filled.Check() }, onClick = { guildStore.markGuildAsRead(guild.id) }, group = "Primary"),
+            ContextMenuItem("Edit Profile", { Icons.Filled.AccountCircle() }, onClick = {
                 navigationStore.navigateToSettings("PROFILES")
             }, group = "Primary")
         )
         if (!isSelected) {
-            items.add(ContextMenuItem("Leave Server", Icons.Filled.Logout, onClick = {
+            items.add(ContextMenuItem("Leave Server", { Icons.Filled.Logout() }, onClick = {
                 showLeaveDialog = true
             }, color = errorColor, group = "Destructive"))
         }
         if (settingsStore.userSettings?.developer_mode == true) {
-            items.add(ContextMenuItem("Copy ID", Icons.Filled.Dns, onClick = { setClipboardText(guild.id) }, group = "Developer"))
+            items.add(ContextMenuItem("Copy ID", { Icons.Filled.Dns() }, onClick = { setClipboardText(guild.id) }, group = "Developer"))
         }
         items
     }
 
     ExpressiveTooltip(
-        anchorPosition = TooltipAnchorPosition.End,
+        anchorPosition = tooltipAnchor,
         content = tooltipText(guild.name ?: "Server"),
         anchor = {
             ContextMenu(
@@ -136,7 +145,10 @@ fun GuildIcon(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .graphicsLayer(clip = false)
-                        .graphicsLayer { translationY = if (isDragging) dragOffset else 0f }
+                        .graphicsLayer {
+                            if (horizontalDrag) translationX = if (isDragging) dragOffset else 0f
+                            else translationY = if (isDragging) dragOffset else 0f
+                        }
                         .pointerInput(canArrange) {
                             if (canArrange) {
                                 awaitPointerEventScope {
@@ -172,7 +184,10 @@ fun GuildIcon(
                                                 break
                                             }
                                             change.consume()
-                                            onDrag((change.position - change.previousPosition).y)
+                                            onDrag(
+                                                (change.position - change.previousPosition)
+                                                    .let { if (horizontalDrag) it.x else it.y }
+                                            )
                                         }
                                     }
                                 }
@@ -185,6 +200,9 @@ fun GuildIcon(
                         isMonogram = iconUrl == null,
                         isMuted = isMuted,
                         onClick = onClick,
+                        indicatorStyle = indicatorStyle,
+                        selectionSeed = guild.id,
+                        unreadOnLeft = unreadOnLeft,
                         selectedColor = if (iconUrl == null) MaterialTheme.colorScheme.primary else Color.Transparent,
                         unselectedColor = if (iconUrl == null) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent,
                         monogramSelectedColor = if (iconUrl == null) MaterialTheme.colorScheme.onPrimary else Color.Transparent,

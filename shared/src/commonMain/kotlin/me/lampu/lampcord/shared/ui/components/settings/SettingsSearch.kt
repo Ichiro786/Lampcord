@@ -8,6 +8,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.*
+import me.lampu.lampcord.shared.ui.icons.Icon
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -29,7 +30,6 @@ enum class SettingsSearchDestination {
     VoiceVideo,
     Notifications,
     Advanced,
-    Theming,
     Logout
 }
 
@@ -40,7 +40,7 @@ data class SettingsSearchEntry(
     val screen: String,
     val section: String? = null,
     val keywords: String = "",
-    val icon: ImageVector = Icons.Rounded.Settings,
+    val icon: @Composable () -> ImageVector = { Icons.Rounded.Settings() },
     val toneName: String = "neutral",
     val destination: SettingsSearchDestination,
 ) {
@@ -76,13 +76,17 @@ fun SettingsSearchField(
     ) {
         Row(
             modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
-            verticalAlignment = Alignment.CenterVertically
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Icon(Icons.Default.Search, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.width(12.dp))
+            Icon(Icons.Default.Search(), null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
             Box(Modifier.weight(1f)) {
                 if (query.isEmpty()) {
-                    Text("Search settings", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        "Search settings",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
                 BasicTextField(
                     value = query,
@@ -94,8 +98,13 @@ fun SettingsSearchField(
                 )
             }
             if (query.isNotEmpty()) {
-                IconButton(onClick = onClear) {
-                    Icon(Icons.Default.Close, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                IconButton(onClick = onClear, modifier = Modifier.size(36.dp)) {
+                    Icon(
+                        Icons.Default.Close(),
+                        null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
+                    )
                 }
             }
         }
@@ -193,7 +202,7 @@ private fun SettingsSearchResultRow(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(
-                imageVector = entry.icon,
+                imageVector = entry.icon(),
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(24.dp),

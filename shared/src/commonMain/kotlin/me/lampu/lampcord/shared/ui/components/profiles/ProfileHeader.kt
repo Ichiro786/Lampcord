@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
+import me.lampu.lampcord.shared.ui.icons.Icon
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,6 +48,7 @@ fun ProfileHeader(
     theme: ProfileTheme,
     isExpanded: Boolean,
     avatarScale: Float = 1f,
+    animateDecorations: Boolean = false,
     onExpand: (() -> Unit)? = null,
     onDismiss: (() -> Unit)? = null,
     onEditAvatar: (() -> Unit)? = null,
@@ -56,7 +58,8 @@ fun ProfileHeader(
     settingsStore: SettingsStore = koinInject(),
     relationshipStore: RelationshipStore = koinInject(),
     navigationStore: NavigationStore = koinInject(),
-    profileStore: ProfileStore = koinInject()
+    profileStore: ProfileStore = koinInject(),
+    badgeStore: BadgeStore = koinInject()
 ) {
     val isDesktop = remember { getPlatformName() != "android" && getPlatformName() != "ios" }
     val user = profile.user
@@ -100,8 +103,8 @@ fun ProfileHeader(
     val otherActivity = activities.find { it.type != 4 }
     val displayActivity = customStatus ?: otherActivity
 
-    val profileTextColor = theme.customTextColor ?: MaterialTheme.colorScheme.onSurface
-    val profileSecondaryTextColor = theme.customTextColor ?: MaterialTheme.colorScheme.onSurfaceVariant
+    val profileTextColor = theme.customTextColor ?: theme.contentColor
+    val profileSecondaryTextColor = theme.customTextColor ?: theme.secondaryTextColor
 
     Row(
         verticalAlignment = Alignment.Top,
@@ -149,11 +152,14 @@ fun ProfileHeader(
             ) {
                 AvatarWithDecoration(
                     avatarUrl = avatarUrl,
-                    decorationData = profile.guild_member?.avatar_decoration_data
-                        ?: user.avatar_decoration_data
-                        ?: user.collectibles?.avatar_decoration,
+                    decorationData = if (Settings.shared.showAvatarDecorations) {
+                        profile.guild_member?.avatar_decoration_data
+                            ?: user.avatar_decoration_data
+                            ?: user.collectibles?.avatar_decoration
+                    } else null,
                     size = 82.dp * avatarScale,
                     status = status,
+                    isHovered = animateDecorations,
                     forceAnimate = true
                 )
 
@@ -164,7 +170,7 @@ fun ProfileHeader(
                         shape = CircleShape
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.Edit,
+                            imageVector = Icons.Filled.Edit(),
                             contentDescription = "Edit Avatar",
                             modifier = Modifier.padding(8.dp).size(20.dp),
                             tint = Color.White
@@ -174,7 +180,7 @@ fun ProfileHeader(
             }
         }
 
-        if (displayActivity != null) {
+        if (customStatus != null) {
             Box(
                 modifier = Modifier
                     .weight(1f, fill = false)
@@ -196,7 +202,7 @@ fun ProfileHeader(
                         .offset(x = 10.dp, y = 14.dp)
                         .size(10.dp),
                     shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    color = theme.cardColor,
                     tonalElevation = 2.dp,
                     shadowElevation = 1.dp
                 ) {}
@@ -206,7 +212,7 @@ fun ProfileHeader(
                         .offset(x = 22.dp, y = 18.dp)
                         .size(24.dp),
                     shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    color = theme.cardColor,
                     tonalElevation = 2.dp,
                     shadowElevation = 1.dp
                 ) {}
@@ -215,13 +221,13 @@ fun ProfileHeader(
                     modifier = Modifier
                         .offset(x = 32.dp, y = 28.dp)
                         .widthIn(max = 280.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    color = theme.cardColor,
                     shape = RoundedCornerShape(12.dp),
                     tonalElevation = 4.dp,
                     shadowElevation = 2.dp
                 ) {
                     UserActivity(
-                        activity = displayActivity,
+                        activity = customStatus,
                         compact = true,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                     )
@@ -245,7 +251,7 @@ fun ProfileHeader(
         ) {
             UsernameView(
                 name = profile.guild_member?.nick ?: user.global_name ?: user.username ?: "Unknown User",
-                style = profile.guild_member?.display_name_styles ?: user.display_name_styles,
+                style = if (Settings.shared.showDisplayNameStyles) profile.guild_member?.display_name_styles ?: user.display_name_styles else null,
                 baseStyle = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
                 color = profileTextColor,
@@ -277,12 +283,22 @@ fun ProfileHeader(
                 )
             }
         }
-        Spacer(Modifier.height(8.dp))
-        UserBadges(
-            userId = user.id,
-            badges = profile.badges + profile.guild_badges,
-            roleIds = profile.guild_member?.roles.orEmpty()
-        )
+        val roles = profile.guild_member?.roles.orEmpty()
+        val discordBadges = profile.badges + profile.guild_badges
+        val lampcordBadges by badgeStore.lampcordBadges.collectAsState()
+        val hasCustomBadges = remember(user.id, roles, lampcordBadges) {
+            badgeStore.getUserBadges(user.id, roles).isNotEmpty()
+        }
+        if (discordBadges.isNotEmpty() || hasCustomBadges) {
+            Spacer(Modifier.height(8.dp))
+            UserBadges(
+                userId = user.id,
+                badges = discordBadges,
+                roleIds = roles,
+                containerColor = theme.primaryAccent.copy(alpha = 0.18f),
+                contentColor = profileTextColor
+            )
+        }
 
         if (user.id == currentUser?.id && onEditAvatar == null) {
             Spacer(Modifier.height(4.dp))
@@ -299,7 +315,7 @@ fun ProfileHeader(
                 ),
                 contentPadding = PaddingValues(horizontal = 12.dp)
             ) {
-                Icon(Icons.Filled.Edit, null, modifier = Modifier.size(16.dp))
+                Icon(Icons.Filled.Edit(), null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(8.dp))
                 Text("Edit Profile", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium)
             }
@@ -324,7 +340,7 @@ fun ProfileHeader(
                         contentPadding = PaddingValues(horizontal = 12.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.Chat,
+                            imageVector = Icons.Filled.Chat(),
                             contentDescription = "Message",
                             modifier = Modifier.size(16.dp)
                         )
@@ -344,9 +360,11 @@ fun ProfileHeader(
                 ) {
                     customItem(
                         buttonGroupContent = {
+                            val interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
                             FilledTonalButton(
                                 onClick = { relationshipStore.addFriend(user.id) },
-                                modifier = Modifier.weight(1f).fillMaxHeight(),
+                                interactionSource = interactionSource,
+                                modifier = Modifier.weight(1f).fillMaxHeight().animateWidth(interactionSource),
                                 colors = ButtonDefaults.filledTonalButtonColors(
                                     containerColor = theme.buttonColor,
                                     contentColor = theme.buttonTextColor
@@ -358,7 +376,7 @@ fun ProfileHeader(
                                 contentPadding = PaddingValues(horizontal = 12.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Filled.PersonAdd,
+                                    imageVector = Icons.Filled.PersonAdd(),
                                     contentDescription = "Add Friend",
                                     modifier = Modifier.size(16.dp)
                                 )
@@ -377,18 +395,20 @@ fun ProfileHeader(
                                     relationshipStore.addFriend(user.id)
                                     menuState.dismiss()
                                 },
-                                leadingIcon = { Icon(Icons.Filled.PersonAdd, null) }
+                                leadingIcon = { Icon(Icons.Filled.PersonAdd(), null) }
                             )
                         }
                     )
                     customItem(
                         buttonGroupContent = {
+                            val interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
                             FilledTonalButton(
                                 onClick = {
                                     navigationStore.openDm(user.id)
                                     onDismiss?.invoke()
                                 },
-                                modifier = Modifier.weight(1f).fillMaxHeight(),
+                                interactionSource = interactionSource,
+                                modifier = Modifier.weight(1f).fillMaxHeight().animateWidth(interactionSource),
                                 colors = ButtonDefaults.filledTonalButtonColors(
                                     containerColor = theme.buttonColor,
                                     contentColor = theme.buttonTextColor
@@ -400,7 +420,7 @@ fun ProfileHeader(
                                 contentPadding = PaddingValues(horizontal = 12.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Filled.Chat,
+                                    imageVector = Icons.Filled.Chat(),
                                     contentDescription = "Message",
                                     modifier = Modifier.size(16.dp)
                                 )
@@ -420,12 +440,13 @@ fun ProfileHeader(
                                     onDismiss?.invoke()
                                     menuState.dismiss()
                                 },
-                                leadingIcon = { Icon(Icons.Filled.Chat, null) }
+                                leadingIcon = { Icon(Icons.Filled.Chat(), null) }
                             )
                         }
                     )
                 }
             }
         }
+        Spacer(Modifier.height(12.dp))
     }
 }

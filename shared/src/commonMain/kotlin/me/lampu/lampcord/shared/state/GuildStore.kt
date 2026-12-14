@@ -6,6 +6,8 @@ import kotlinx.coroutines.launch
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableStateOf
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import me.lampu.lampcord.shared.api.GuildApi
 import me.lampu.lampcord.shared.model.*
 import me.lampu.lampcord.shared.utils.Logging
@@ -26,13 +28,11 @@ class GuildStore(
     private val scope: CoroutineScope
 ) {
     private companion object {
-        // Discord channel override flag OPT_IN_ENABLED (1 << 12). 1 << 10 is UNREADS_ALL_MESSAGES,
-        // which the old value toggled by mistake, so opt-ins never stuck.
+        // Discord channel override flag OPT_IN_ENABLED (1 << 12).
         const val CHANNEL_OPT_IN_FLAG = 1 shl 12
+        const val GUILD_OPT_IN_CHANNELS_OFF = 1 shl 13
         // User guild settings flag OPT_IN_CHANNELS_ON (1 << 14): only opted-in channels are shown.
         const val GUILD_OPT_IN_CHANNELS_ON = 1 shl 14
-        // Discord rejects very large ack-bulk bodies; official clients send 100 at a time.
-        const val ACK_BULK_CHUNK = 100
         val NON_UNREAD_CHANNEL_TYPES = setOf(2, 4, 10, 11, 12, 13, 14)
     }
 
@@ -58,28 +58,44 @@ class GuildStore(
 
     val allGuildChannels = entityStore.channels
 
+    private val _joinedThreadIds = MutableStateFlow<Set<String>>(emptySet())
+    val joinedThreadIds: StateFlow<Set<String>> = _joinedThreadIds.asStateFlow()
+
     fun channelsForGuild(guildId: String): StateFlow<List<Channel>> = entityStore.channelsForGuild(guildId)
 
-    private val guildActivity = combine(
-        entityStore.channels,
-        readStateStore.readStates,
-        readStateStore.recentIds,
-        userGuildSettingsStore.userGuildSettings
-    ) { channels, readStates, recentIds, _ ->
-        val unread = mutableSetOf<String>()
-        val mentions = mutableMapOf<String, Int>()
-        val mutedGuilds = mutableMapOf<String, Boolean>()
-        channels.values.forEach { channel ->
-            val guildId = channel.guild_id ?: return@forEach
-            val count = readStates[channel.id]?.mention_count ?: 0
-            if (count > 0) mentions[guildId] = (mentions[guildId] ?: 0) + count
-            if (guildId in unread) return@forEach
-            if (mutedGuilds.getOrPut(guildId) { userGuildSettingsStore.isGuildMuted(guildId) }) return@forEach
-            if (countsTowardGuildUnread(channel, channels) { readStateStore.isUnread(channel, readStates, recentIds) }) {
-                unread.add(guildId)
+    fun setJoinedThreads(threadIds: Collection<String>) {
+        if (threadIds.isEmpty()) return
+        _joinedThreadIds.update { it + threadIds }
+    }
+
+    fun removeJoinedThreads(threadIds: Collection<String>) {
+        if (threadIds.isEmpty()) return
+        _joinedThreadIds.update { it - threadIds.toSet() }
+    }
+
+    fun replaceJoinedThreadsForChannels(channelIds: Collection<String>?, joinedThreadIds: Collection<String>) {
+        val channels = entityStore.channels.value
+        val newJoined = joinedThreadIds.toSet()
+        _joinedThreadIds.update { current ->
+            val scoped = if (channelIds.isNullOrEmpty()) {
+                // full guild sync scope passed by caller context is hard to know here; keep additive fallback minimal
+                current
+            } else {
+                val channelIdSet = channelIds.toSet()
+                current.filterNot { id ->
+                    val t = channels[id]
+                    t?.parent_id in channelIdSet
+                }.toSet()
             }
+            scoped + newJoined
         }
-        GuildActivity(unread, mentions)
+    }
+
+    private val guildActivity = readStateStore.guildBadges.map { badges ->
+        GuildActivity(
+            unreadGuildIds = badges.filterValues { it.unread }.keys.toSet(),
+            mentionCounts = badges.mapValues { it.value.mentions }
+        )
     }.stateIn(scope, SharingStarted.Eagerly, GuildActivity())
 
     init {
@@ -93,7 +109,7 @@ class GuildStore(
         newGuilds.forEach { entityStore.updateGuild(it) }
         val sortedIds = if (order.isNotEmpty()) {
             val orderIndex = order.withIndex().associate { it.value to it.index }
-            newGuilds.map { it.id }.sortedWith(compareBy({ orderIndex[it] ?: -1 }, { it }))
+            newGuilds.map { it.id }.sortedWith(compareBy { orderIndex[it] ?: Int.MAX_VALUE })
         } else {
             newGuilds.sortedWith(Comparator { a, b ->
                 val mutedA = userGuildSettingsStore.isGuildMuted(a.id)
@@ -138,7 +154,7 @@ class GuildStore(
             val newList = _guildIds.value + guild.id
             _guildIds.value = if (order.isNotEmpty()) {
                 val orderIndex = order.withIndex().associate { it.value to it.index }
-                newList.sortedWith(compareBy({ orderIndex[it] ?: -1 }, { it }))
+                newList.sortedWith(compareBy { orderIndex[it] ?: Int.MAX_VALUE })
             } else {
                 val allGuilds = newList.mapNotNull { id -> entityStore.guilds.value[id] }
                 allGuilds.sortedWith(Comparator { a, b ->
@@ -180,6 +196,8 @@ class GuildStore(
     fun handleGuildDelete(guildId: String) {
         Logging.i("GuildStore", "Handling GUILD_DELETE: $guildId")
         _guildIds.value -= guildId
+        guildUnreadStates.remove(guildId)
+        guildMentionStates.remove(guildId)
         entityStore.removeGuild(guildId)
     }
 
@@ -187,7 +205,7 @@ class GuildStore(
         if (order.isEmpty()) return
         val currentIds = _guildIds.value
         val orderIndex = order.withIndex().associate { it.value to it.index }
-        val sortedIds = currentIds.sortedWith(compareBy({ orderIndex[it] ?: -1 }, { it }))
+        val sortedIds = currentIds.sortedWith(compareBy { orderIndex[it] ?: Int.MAX_VALUE })
         if (sortedIds != currentIds) {
             _guildIds.value = sortedIds
         }
@@ -241,38 +259,16 @@ class GuildStore(
 
     private fun markGuildsAsRead(guildIds: Collection<String>, target: String, categoryId: String? = null) {
         if (guildIds.isEmpty()) return
-        scope.launch {
-            try {
-                val guildSet = guildIds.toSet()
-                val readStates = allGuildChannels.value.values
-                    .asSequence()
-                    .filter { it.guild_id in guildSet && it.type != 4 }
-                    .filter { categoryId == null || it.parent_id == categoryId }
-                    .filter {
-                        readStateStore.isUnread(it) || readStateStore.getMentionCount(it.id) > 0
-                    }
-                    // Acking a channel we can't see makes Discord reject the whole batch.
-                    .filter { canViewChannel(it) }
-                    .mapNotNull { channel ->
-                        readStateStore.mostRecentMessageId(channel)
-                            ?.let { channel.id to it }
-                    }
-                    .toMap()
-
-                if (readStates.isEmpty()) return@launch
-                var failed = 0
-                readStates.entries.chunked(ACK_BULK_CHUNK).forEach { chunk ->
-                    if (!readStateStore.ackBulk(chunk.associate { it.key to it.value })) failed++
-                }
-                if (failed > 0) {
-                    errorStore.pushError("Failed to mark $target as read.")
-                }
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                errorStore.pushError("Error marking $target as read: ${e.message}")
-            }
+        if (categoryId == null) {
+            guildIds.forEach { readStateStore.markGuildRead(it) }
+            return
         }
+        // Mark only that category's channels, not the whole server.
+        val guildSet = guildIds.toSet()
+        val ids = allGuildChannels.value.values
+            .filter { it.guild_id in guildSet && it.parent_id == categoryId && it.type != 4 && canViewChannel(it) }
+            .map { it.id }
+        readStateStore.markChannelsRead(ids)
     }
 
     fun leaveGuild(guildId: String, onLeave: () -> Unit) {
@@ -317,20 +313,158 @@ class GuildStore(
             guildApi.updateUserGuildSettings(guildId, partial)
         }
     }
-    fun isChannelOptedIn(guildId: String, channelId: String): Boolean {
+    fun isOptInChannelsEnabled(guildId: String): Boolean {
         val effectiveGuildId = if (guildId == "@me") null else guildId
-        val settings = userGuildSettingsStore.userGuildSettings.value[effectiveGuildId] ?: return true
-        val override = settings.channel_overrides.find { it.channel_id == channelId }
+        val flags = userGuildSettingsStore.userGuildSettings.value[effectiveGuildId]?.flags ?: 0
+        return (flags and GUILD_OPT_IN_CHANNELS_ON) != 0
+    }
+
+    fun isChannelOptedIn(guildId: String, channelId: String, parentId: String? = null): Boolean {
+        val effectiveGuildId = if (guildId == "@me") null else guildId
+        val settings = userGuildSettingsStore.userGuildSettings.value[effectiveGuildId]
+        if (!isOptInChannelsEnabled(guildId)) return true
+
+        val override = settings?.channel_overrides?.find { it.channel_id == channelId }
         if (override != null && (override.flags and CHANNEL_OPT_IN_FLAG) != 0) return true
-        // Outside opt-in mode every channel is shown, so it counts as opted in.
-        return (settings.flags and GUILD_OPT_IN_CHANNELS_ON) == 0 && override == null
+
+        if (parentId != null) {
+            val parentOverride = settings?.channel_overrides?.find { it.channel_id == parentId }
+            if (parentOverride != null && (parentOverride.flags and CHANNEL_OPT_IN_FLAG) != 0) return true
+        }
+
+        if (override != null) return false
+        if (parentId != null) {
+            val parentOverride = settings?.channel_overrides?.find { it.channel_id == parentId }
+            if (parentOverride != null) return false
+        }
+        return false
+    }
+
+    private fun materializeOptInOverrides(
+        guildId: String,
+        settings: UserGuildSettings,
+        channels: Collection<Channel>
+    ): MutableList<ChannelOverride> {
+        val overrides = settings.channel_overrides.toMutableList()
+        val indexByChannel = overrides.mapIndexed { index, override -> override.channel_id to index }.toMap().toMutableMap()
+        val guild = entityStore.guilds.value[guildId]
+        val member = userStore.getCurrentMember(guildId)
+        val userId = userStore.currentUser.value?.id
+
+        fun ensureOptIn(channelId: String) {
+            val idx = indexByChannel[channelId]
+            if (idx != null) {
+                val existing = overrides[idx]
+                if ((existing.flags and CHANNEL_OPT_IN_FLAG) == 0) {
+                    overrides[idx] = existing.copy(flags = existing.flags or CHANNEL_OPT_IN_FLAG)
+                }
+            } else {
+                indexByChannel[channelId] = overrides.size
+                overrides.add(ChannelOverride(channel_id = channelId, flags = CHANNEL_OPT_IN_FLAG))
+            }
+        }
+
+        channels.forEach { channel ->
+            if (channel.type == 1 || channel.type == 3) return@forEach
+            val canView = if (guild == null || member == null) true
+            else PermissionHelper.canViewChannel(member, guild, channel, userId)
+            if (!canView) return@forEach
+
+            val optedIn = isChannelOptedIn(guildId, channel.id, channel.parent_id)
+            if (optedIn) ensureOptIn(channel.id)
+
+            // Preserve visibility for channels currently visible through an opted-in category.
+            val parentId = channel.parent_id
+            if (parentId != null && isChannelOptedIn(guildId, parentId)) {
+                ensureOptIn(parentId)
+            }
+        }
+        return overrides
+    }
+
+    fun setShowAllChannels(guildId: String, showAll: Boolean) {
+        val effectiveGuildId = if (guildId == "@me") null else guildId
+        val settings = userGuildSettingsStore.userGuildSettings.value[effectiveGuildId]
+            ?: UserGuildSettings(guild_id = effectiveGuildId)
+        val currentlyShowAll = (settings.flags and GUILD_OPT_IN_CHANNELS_ON) == 0
+        val newFlags = if (showAll) {
+            (settings.flags or GUILD_OPT_IN_CHANNELS_OFF) and GUILD_OPT_IN_CHANNELS_ON.inv()
+        } else {
+            (settings.flags or GUILD_OPT_IN_CHANNELS_ON) and GUILD_OPT_IN_CHANNELS_OFF.inv()
+        }
+
+        val partial = if (!showAll && currentlyShowAll) {
+            val seeded = materializeOptInOverrides(
+                guildId = guildId,
+                settings = settings,
+                channels = entityStore.channels.value.values.filter { it.guild_id == guildId }
+            )
+            UserGuildSettings.Partial(guild_id = effectiveGuildId, flags = newFlags, channel_overrides = seeded)
+        } else {
+            UserGuildSettings.Partial(guild_id = effectiveGuildId, flags = newFlags)
+        }
+
+        userGuildSettingsStore.handlePartialUpdate(partial)
+        scope.launch {
+            guildApi.updateUserGuildSettings(guildId, partial)
+        }
+    }
+
+    suspend fun setCategoryFollowed(guildId: String, categoryId: String, followed: Boolean): Boolean {
+        val effectiveGuildId = if (guildId == "@me") null else guildId
+        val settings = userGuildSettingsStore.userGuildSettings.value[effectiveGuildId]
+            ?: UserGuildSettings(guild_id = effectiveGuildId)
+        val currentlyShowAll = (settings.flags and GUILD_OPT_IN_CHANNELS_ON) == 0
+        val overrides = if (!followed && currentlyShowAll) {
+            materializeOptInOverrides(
+                guildId = guildId,
+                settings = settings,
+                channels = entityStore.channels.value.values.filter { it.guild_id == guildId }
+            )
+        } else {
+            settings.channel_overrides.toMutableList()
+        }
+        val index = overrides.indexOfFirst { it.channel_id == categoryId }
+        val existingFlags = if (index != -1) overrides[index].flags else 0
+        val channelFlags = if (followed) {
+            existingFlags or CHANNEL_OPT_IN_FLAG
+        } else {
+            existingFlags and CHANNEL_OPT_IN_FLAG.inv()
+        }
+        val updated = if (index != -1) overrides[index].copy(flags = channelFlags)
+        else ChannelOverride(channel_id = categoryId, flags = channelFlags)
+        if (index != -1) overrides[index] = updated else overrides.add(updated)
+
+        val guildFlags = if (!followed && currentlyShowAll) {
+            (settings.flags or GUILD_OPT_IN_CHANNELS_ON) and GUILD_OPT_IN_CHANNELS_OFF.inv()
+        } else {
+            settings.flags
+        }
+        val partial = UserGuildSettings.Partial(
+            guild_id = effectiveGuildId,
+            flags = guildFlags,
+            channel_overrides = overrides
+        )
+        val ok = guildApi.updateUserGuildSettings(guildId, partial)
+        if (ok) userGuildSettingsStore.handlePartialUpdate(partial)
+        return ok
     }
 
     fun setChannelOptIn(guildId: String, channelId: String, enabled: Boolean) {
         val effectiveGuildId = if (guildId == "@me") null else guildId
         val previous = userGuildSettingsStore.userGuildSettings.value[effectiveGuildId]
-        val guildSettings = previous ?: UserGuildSettings(guild_id = effectiveGuildId)
-        val currentOverrides = guildSettings.channel_overrides.toMutableList()
+        val guildSettings = userGuildSettingsStore.userGuildSettings.value[effectiveGuildId]
+            ?: UserGuildSettings(guild_id = effectiveGuildId)
+        val currentlyShowAll = (guildSettings.flags and GUILD_OPT_IN_CHANNELS_ON) == 0
+        val currentOverrides = if (!enabled && currentlyShowAll) {
+            materializeOptInOverrides(
+                guildId = guildId,
+                settings = guildSettings,
+                channels = entityStore.channels.value.values.filter { it.guild_id == guildId }
+            )
+        } else {
+            guildSettings.channel_overrides.toMutableList()
+        }
         val index = currentOverrides.indexOfFirst { it.channel_id == channelId }
         val existingFlags = if (index != -1) currentOverrides[index].flags else 0
         val newFlags = if (enabled) existingFlags or CHANNEL_OPT_IN_FLAG else existingFlags and CHANNEL_OPT_IN_FLAG.inv()
@@ -342,20 +476,24 @@ class GuildStore(
         }
         if (index != -1) currentOverrides[index] = newOverride else currentOverrides.add(newOverride)
 
-        // Apply locally first so Browse Channels shows the new state when reopened,
-        // then send only the changed override (Discord merges overrides by channel id).
-        userGuildSettingsStore.handlePartialUpdate(
-            UserGuildSettings.Partial(guild_id = effectiveGuildId, channel_overrides = currentOverrides)
+        val guildFlags = if (!enabled && currentlyShowAll) {
+            (guildSettings.flags or GUILD_OPT_IN_CHANNELS_ON) and GUILD_OPT_IN_CHANNELS_OFF.inv()
+        } else {
+            guildSettings.flags
+        }
+        val partial = UserGuildSettings.Partial(
+            guild_id = effectiveGuildId,
+            flags = guildFlags,
+            channel_overrides = currentOverrides
         )
+        // Apply locally first so Browse Channels shows the new state when reopened.
+        userGuildSettingsStore.handlePartialUpdate(partial)
         scope.launch {
-            val ok = guildApi.updateUserGuildSettings(
-                guildId,
-                UserGuildSettings.Partial(channel_overrides = listOf(newOverride))
-            )
+            val ok = guildApi.updateUserGuildSettings(guildId, partial)
             if (!ok) {
                 previous?.let {
                     userGuildSettingsStore.handlePartialUpdate(
-                        UserGuildSettings.Partial(guild_id = effectiveGuildId, channel_overrides = it.channel_overrides)
+                        UserGuildSettings.Partial(guild_id = effectiveGuildId, flags = it.flags, channel_overrides = it.channel_overrides)
                     )
                 }
                 errorStore.pushError("Couldn't save channel visibility.")
@@ -505,7 +643,7 @@ class GuildStore(
     }
 
     fun getGuildMentionCount(guildId: String): Int {
-        return allGuildChannels.value.values.filter { it.guild_id == guildId }.sumOf { readStateStore.getMentionCount(it.id) }
+        return readStateStore.guildBadges.value[guildId]?.mentions ?: 0
     }
 
     fun guildUnreadState(guildId: String): State<Boolean> =
@@ -525,5 +663,7 @@ class GuildStore(
     fun clear() {
         _guildIds.value = emptyList()
         _privateChannelIds.value = emptySet()
+        guildUnreadStates.clear()
+        guildMentionStates.clear()
     }
 }

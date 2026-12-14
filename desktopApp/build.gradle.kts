@@ -15,7 +15,7 @@ plugins {
     alias(libs.plugins.kotlin.multiplatform)
     alias(libs.plugins.compose.multiplatform)
     alias(libs.plugins.compose.compiler)
-    id("dev.nucleusframework") version "3.0.0-dev-202610272317"
+    id("dev.nucleusframework") version "3.0.0-dev-202611222143"
 }
 
 val appVersion = providers.gradleProperty("appVersion").get()
@@ -37,6 +37,9 @@ if (localPropertiesFile.exists()) {
 }
 
 kotlin {
+   jvmToolchain {
+       languageVersion.set(JavaLanguageVersion.of(25))
+   }
    jvm {
    }
 
@@ -47,6 +50,7 @@ kotlin {
                 implementation(compose.desktop.currentOs)
                 implementation(compose.material3)
                 implementation(libs.ktor.client.cio)
+                implementation(libs.ktor.client.okhttp)
                 implementation(libs.kotlinx.coroutines.swing)
                 implementation(libs.jna)
                 implementation(libs.jna.platform)
@@ -58,8 +62,7 @@ kotlin {
                 implementation("dev.nucleusframework:nucleus.notification-linux:${libs.versions.nucleus.get()}")
                 implementation("dev.nucleusframework:nucleus.notification-macos:${libs.versions.nucleus.get()}")
                 implementation("dev.nucleusframework:nucleus.notification-windows:${libs.versions.nucleus.get()}")
-                implementation("dev.nucleusframework:composenativetray:2.1.6")
-                implementation("dev.nucleusframework:nucleus.updater-runtime:${libs.versions.nucleus.get()}")
+                implementation("dev.nucleusframework:composenativetray:2.1.7")
                 implementation("dev.nucleusframework:nucleus.system-color:${libs.versions.nucleus.get()}")
                 implementation("dev.nucleusframework:nucleus.native-http-ktor:${libs.versions.nucleus.get()}")
                 implementation("dev.nucleusframework:nucleus.energy-manager:${libs.versions.nucleus.get()}")
@@ -158,8 +161,26 @@ nucleus.application {
     }
     jvmArgs += listOf(
         "--enable-native-access=ALL-UNNAMED",
-        "-Xmx1g",
-        "-Dskiko.gpu.resourceCacheLimit=64m"
+        "-XX:MaxDirectMemorySize=128m",
+        "-Xms32m",
+        "-Xmx512m",
+        "-XX:SoftMaxHeapSize=256m",
+        "-XX:+UseG1GC",
+        "-XX:MinHeapFreeRatio=10",
+        "-XX:MaxHeapFreeRatio=20",
+        "-XX:+ExplicitGCInvokesConcurrent",
+        "-XX:ParallelGCThreads=2",
+        "-XX:ConcGCThreads=1",
+        "-XX:TieredStopAtLevel=1",
+        "-XX:CICompilerCount=1",
+        "-XX:ReservedCodeCacheSize=64m",
+        "-XX:MaxMetaspaceSize=160m",
+        "-XX:TrimNativeHeapInterval=5000",
+        "-XX:+UseCompactObjectHeaders",
+        "-Djdk.nio.maxCachedBufferSize=262144",
+        "-Dskiko.gpu.resourceCacheLimit=64m",
+        "-Dorg.bytedeco.javacpp.maxPhysicalBytes=0",
+        "-Dorg.bytedeco.javacpp.maxBytes=0"
     )
     if (System.getProperty("os.name").contains("Mac")) {
         jvmArgs += listOf(
@@ -237,7 +258,11 @@ nucleus.application {
         isEnabled.set(true)
         javaLanguageVersion.set(25)
         imageName.set("lampcord")
-        buildArgs.add("-O2")
+        reflectionForProjectClasses.set(true)
+        buildArgs.addAll(
+            "-O2",
+            "--initialize-at-build-time=org.slf4j"
+        )
     }
 }
 

@@ -8,7 +8,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import me.lampu.lampcord.shared.model.Role
-import me.lampu.lampcord.shared.model.toTwemojiUrl
+import me.lampu.lampcord.shared.model.toUnicodeEmojiUrl
 
 @Composable
 fun RoleIcon(
@@ -25,10 +25,24 @@ fun RoleIcon(
             modifier = modifier.size(size)
         )
     } else if (role.unicode_emoji != null) {
-        AsyncImage(
-            model = role.unicode_emoji.toTwemojiUrl(),
-            contentDescription = null,
-            modifier = modifier.size(size)
-        )
+        val url = role.unicode_emoji.toUnicodeEmojiUrl()
+        if (url.isNotBlank()) {
+            AsyncImage(
+                model = url,
+                contentDescription = null,
+                modifier = modifier.size(size)
+            )
+        } else {
+            val customEmojiFont = androidx.compose.runtime.remember(me.lampu.lampcord.shared.settings.Settings.shared.emojiPack, me.lampu.lampcord.shared.settings.Settings.shared.customEmojiPackPath) {
+                if (me.lampu.lampcord.shared.settings.Settings.shared.emojiPack == me.lampu.lampcord.shared.settings.EmojiPack.CUSTOM)
+                    me.lampu.lampcord.shared.utils.customEmojiFontFamily(me.lampu.lampcord.shared.settings.Settings.shared.customEmojiPackPath)
+                else null
+            }
+            androidx.compose.material3.Text(
+                text = role.unicode_emoji,
+                fontSize = (size.value * 0.8f).sp,
+                fontFamily = customEmojiFont
+            )
+        }
     }
 }

@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
+import me.lampu.lampcord.shared.ui.icons.Icon
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,14 +42,16 @@ actual fun VideoPlayer(
     compact: Boolean,
     autoPlay: Boolean,
     showSeekBar: Boolean,
+    muted: Boolean,
     onFullscreenClick: (() -> Unit)?,
 ) {
     val context = LocalContext.current
-    val exoPlayer = remember(url, loop, autoPlay) {
+    val exoPlayer = remember(url, loop, autoPlay, muted) {
         ExoPlayer.Builder(context).build().apply {
             setMediaItem(MediaItem.fromUri(url))
             repeatMode = if (loop) ExoPlayer.REPEAT_MODE_ALL else ExoPlayer.REPEAT_MODE_OFF
             playWhenReady = autoPlay
+            volume = if (muted) 0f else 1f
             prepare()
         }
     }
@@ -62,10 +65,15 @@ actual fun VideoPlayer(
     var areControlsVisible by remember { mutableStateOf(showControls) }
     var isDraggingSlider by remember { mutableStateOf(false) }
 
+    LaunchedEffect(exoPlayer, muted) {
+        exoPlayer.volume = if (muted) 0f else 1f
+    }
+
     fun retry() {
         playerError = false
         isBuffering = true
         exoPlayer.seekTo(0L)
+        exoPlayer.volume = if (muted) 0f else 1f
         exoPlayer.prepare()
         exoPlayer.playWhenReady = autoPlay
     }
@@ -199,7 +207,7 @@ actual fun VideoPlayer(
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            imageVector = Icons.Filled.PlayArrow,
+                            imageVector = Icons.Filled.PlayArrow(),
                             contentDescription = "Play video",
                             modifier = Modifier.size(if (compact) 28.dp else 40.dp),
                         )
@@ -244,7 +252,7 @@ actual fun VideoPlayer(
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
-                                imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                imageVector = if (isPlaying) Icons.Filled.Pause() else Icons.Filled.PlayArrow(),
                                 contentDescription = if (isPlaying) "Pause video" else "Play video",
                                 modifier = Modifier.size(if (compact) 18.dp else 22.dp),
                             )
@@ -292,7 +300,7 @@ actual fun VideoPlayer(
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
-                                    imageVector = Icons.Filled.Fullscreen,
+                                    imageVector = Icons.Filled.Fullscreen(),
                                     contentDescription = "Fullscreen",
                                     modifier = Modifier.size(if (compact) 24.dp else 28.dp),
                                 )

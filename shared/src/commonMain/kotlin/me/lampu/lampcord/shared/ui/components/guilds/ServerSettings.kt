@@ -39,14 +39,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.Icon
+import me.lampu.lampcord.shared.ui.icons.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import me.lampu.lampcord.shared.ui.components.settings.settingsCardColor
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -66,7 +68,6 @@ import me.lampu.lampcord.shared.state.NavigationStore
 import me.lampu.lampcord.shared.state.UserStore
 import me.lampu.lampcord.shared.settings.Settings
 import me.lampu.lampcord.shared.ui.components.AsyncImage
-import me.lampu.lampcord.shared.ui.components.PlatformBackHandler
 import me.lampu.lampcord.shared.ui.components.guilds.settings.RoleEditor
 import me.lampu.lampcord.shared.ui.components.guilds.settings.RoleEditorSubScreen
 import me.lampu.lampcord.shared.ui.components.guilds.settings.ServerAuditLog
@@ -89,20 +90,33 @@ import me.lampu.lampcord.shared.utils.PermissionHelper
 import org.koin.compose.koinInject
 import me.lampu.lampcord.shared.model.Role as DiscordRole
 
-enum class ServerSettingsSection(val title: String, val icon: ImageVector, val selectedIcon: ImageVector, val category: String = "Settings") {
-    OVERVIEW("Overview", Icons.Rounded.Info, Icons.Filled.Info),
-    ROLES("Roles", Icons.Rounded.Flag, Icons.Filled.Flag),
-    EMOJI("Emoji", Icons.Rounded.Mood, Icons.Filled.Mood),
-    STICKERS("Stickers", Icons.Rounded.StickyNote2, Icons.Filled.StickyNote2),
-    CHANNELS("Channels", Icons.Rounded.Tag, Icons.Filled.Tag),
+enum class ServerSettingsSection(val title: String, val icon: @Composable () -> ImageVector, val selectedIcon: @Composable () -> ImageVector, val category: String = "Settings") {
+    OVERVIEW("Overview", { Icons.Rounded.Info() }, { Icons.Filled.Info() }),
+    ROLES("Roles", { Icons.Rounded.Flag() }, { Icons.Filled.Flag() }),
+    EMOJI("Emoji", { Icons.Rounded.Mood() }, { Icons.Filled.Mood() }),
+    STICKERS("Stickers", { Icons.Rounded.StickyNote2() }, { Icons.Filled.StickyNote2() }),
+    CHANNELS("Channels", { Icons.Rounded.Tag() }, { Icons.Filled.Tag() }),
 
-    AUDIT_LOG("Audit Log", Icons.Rounded.Article, Icons.Filled.Article, "Moderation"),
+    AUDIT_LOG("Audit Log", { Icons.Rounded.Article() }, { Icons.Filled.Article() }, "Moderation"),
 
-    ENABLE_COMMUNITY("Enable Community", Icons.Rounded.Home, Icons.Filled.Home, "Community"),
+    ENABLE_COMMUNITY("Enable Community", { Icons.Rounded.Home() }, { Icons.Filled.Home() }, "Community"),
 
-    MEMBERS("Members", Icons.Rounded.Group, Icons.Filled.Group, "User Management"),
-    INVITES("Invites", Icons.Rounded.Link, Icons.Filled.Link, "User Management"),
-    BANS("Bans", Icons.Rounded.Block, Icons.Filled.Block, "User Management"),
+    MEMBERS("Members", { Icons.Rounded.Group() }, { Icons.Filled.Group() }, "User Management"),
+    INVITES("Invites", { Icons.Rounded.Link() }, { Icons.Filled.Link() }, "User Management"),
+    BANS("Bans", { Icons.Rounded.Block() }, { Icons.Filled.Block() }, "User Management"),
+}
+
+private fun ServerSettingsSection.subtitle(): String = when (this) {
+    ServerSettingsSection.OVERVIEW -> "Server name, icon, and basic settings"
+    ServerSettingsSection.ROLES -> "Manage roles and permissions"
+    ServerSettingsSection.EMOJI -> "Upload and manage custom emoji"
+    ServerSettingsSection.STICKERS -> "Upload and manage custom stickers"
+    ServerSettingsSection.CHANNELS -> "Manage channels and categories"
+    ServerSettingsSection.AUDIT_LOG -> "See changes made to this server"
+    ServerSettingsSection.ENABLE_COMMUNITY -> "Set up community features"
+    ServerSettingsSection.MEMBERS -> "Manage members and roles"
+    ServerSettingsSection.INVITES -> "Manage active invite links"
+    ServerSettingsSection.BANS -> "View and manage banned users"
 }
 
 private val sectionPermissions = mapOf(
@@ -149,12 +163,19 @@ fun ServerSettings(
     var selectedCategory by remember { mutableStateOf<ServerSettingsSection?>(null) }
     var selectedRole by remember { mutableStateOf<DiscordRole?>(null) }
 
-    PlatformBackHandler(enabled = selectedRole != null || selectedCategory != null) {
-        if (selectedRole != null) {
-            selectedRole = null
-        } else {
-            selectedCategory = null
+    DisposableEffect(navigationStore) {
+        val unregister = navigationStore.backInterceptor.register {
+            if (selectedRole != null) {
+                selectedRole = null
+                true
+            } else if (selectedCategory != null) {
+                selectedCategory = null
+                true
+            } else {
+                false
+            }
         }
+        onDispose { unregister() }
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -174,7 +195,7 @@ fun ServerSettings(
                             title = { Text(stringResource(Res.string.server_settings)) },
                             navigationIcon = {
                                 IconButton(onClick = onDismiss) {
-                                    Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
+                                    Icon(Icons.AutoMirrored.Filled.ArrowBack(), "Back")
                                 }
                             }
                         )
@@ -217,7 +238,7 @@ fun ServerSettings(
                                     title = category,
                                     items = sections.map { section ->
                                         Material3SettingsItem(
-                                            icon = section.icon,
+                                            icon = { section.icon() },
                                             title = { Text(section.title) },
                                             onClick = { selectedCategory = section }
                                         )
@@ -396,14 +417,14 @@ fun ServerSettingsDesktopOverlay(
                     modifier = Modifier.weight(1f)
                 )
                 IconButton(onClick = onDismiss) {
-                    Icon(Icons.Default.Close, "Close", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(20.dp))
+                    Icon(Icons.Default.Close(), "Close", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(20.dp))
                 }
             }
 
             Surface(
                 modifier = Modifier.fillMaxWidth().weight(1f),
                 shape = RoundedCornerShape(28.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow
+                color = MaterialTheme.colorScheme.surfaceContainer
             ) {
                 AnimatedContent(
                     targetState = Triple(currentSection, selectedRole, guild.id),
@@ -449,7 +470,11 @@ private fun ServerSettingsNavItem(
     onClick: () -> Unit
 ) {
     val background by animateColorAsState(
-        targetValue = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainer,
+        targetValue = if (selected) {
+            MaterialTheme.colorScheme.secondaryContainer
+        } else {
+            MaterialTheme.colorScheme.settingsCardColor()
+        },
         label = "serverSettingsNavItem"
     )
     Row(
@@ -464,7 +489,7 @@ private fun ServerSettingsNavItem(
     ) {
         Box(modifier = Modifier.size(32.dp), contentAlignment = Alignment.Center) {
             Icon(
-                imageVector = if (selected) section.selectedIcon else section.icon,
+                imageVector = if (selected) section.selectedIcon() else section.icon(),
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(24.dp)
@@ -481,7 +506,7 @@ private fun ServerSettingsNavItem(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = section.category,
+                text = section.subtitle(),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,

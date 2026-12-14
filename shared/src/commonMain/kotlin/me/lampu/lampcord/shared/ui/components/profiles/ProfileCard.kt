@@ -6,6 +6,8 @@ import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -14,15 +16,19 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
+import me.lampu.lampcord.shared.ui.icons.Icon
 import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -32,8 +38,12 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -50,6 +60,7 @@ import me.lampu.lampcord.shared.state.UserStore
 import me.lampu.lampcord.shared.ui.icons.Icons
 import me.lampu.lampcord.shared.ui.theme.rememberPlatformColorScheme
 import me.lampu.lampcord.shared.utils.Logging
+import me.lampu.lampcord.shared.utils.getPlatformName
 
 import me.lampu.lampcord.shared.api.ProfileBoard
 import me.lampu.lampcord.shared.api.ProfileBoardApi
@@ -69,7 +80,7 @@ fun ProfileCardSkeleton(
     val colorScheme = MaterialTheme.colorScheme
     val surface = colorScheme.surfaceContainer
     val onSurface = colorScheme.onSurface
-    
+
     val theme = remember(colorScheme) {
         ProfileTheme(
             backgroundBrush = Brush.verticalGradient(listOf(surface, colorScheme.surface)),
@@ -88,10 +99,9 @@ fun ProfileCardSkeleton(
 
     val sheetShape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)
     val expandedShape = RoundedCornerShape(0.dp)
+    val bannerHeight = if (isExpanded) 160.dp else 105.dp
 
-    Box(
-        modifier = modifier
-    ) {
+    Box(modifier = modifier) {
         Column(
             modifier = Modifier
                 .then(if (fillAvailableHeight) Modifier.fillMaxWidth().fillMaxHeight() else Modifier.fillMaxWidth().wrapContentHeight())
@@ -103,67 +113,37 @@ fun ProfileCardSkeleton(
                     .then(if (fillAvailableHeight) Modifier.weight(1f) else Modifier.wrapContentHeight())
                     .verticalScroll(rememberScrollState())
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(if (isExpanded) 160.dp else 105.dp)
-                        .background(colorScheme.surfaceContainerHighest)
+                ShimmerBox(
+                    modifier = Modifier.fillMaxWidth().height(bannerHeight),
+                    shape = RoundedCornerShape(0.dp)
                 )
 
                 Column(modifier = Modifier.padding(start = if (isExpanded) 16.dp else 10.dp, end = 16.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.Top,
-                        modifier = Modifier.fillMaxWidth().padding(end = 16.dp).zIndex(1f)
+                    Box(
+                        modifier = Modifier
+                            .offset(y = (-45).dp)
+                            .size(94.dp)
+                            .background(theme.cutoutColor, CircleShape)
+                            .padding(6.dp)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .offset(y = (-45).dp)
-                                .size(94.dp)
-                                .background(theme.cutoutColor, CircleShape)
-                                .padding(6.dp)
-                        ) {
-                            ShimmerBox(
-                                modifier = Modifier.fillMaxSize(),
-                                shape = CircleShape
-                            )
-                        }
+                        ShimmerBox(modifier = Modifier.fillMaxSize(), shape = CircleShape)
                     }
 
-                    Column(modifier = Modifier.offset(y = (-35).dp)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            ShimmerBox(
-                                modifier = Modifier.width(150.dp).height(24.dp),
-                                shape = RoundedCornerShape(12.dp)
-                            )
-                        }
-                        Spacer(Modifier.height(4.dp))
-                        ShimmerBox(
-                            modifier = Modifier.width(100.dp).height(16.dp),
-                            shape = RoundedCornerShape(8.dp)
-                        )
-                        
+                    Column(modifier = Modifier.offset(y = (-30).dp)) {
+                        ShimmerBox(modifier = Modifier.width(180.dp).height(26.dp), shape = RoundedCornerShape(13.dp))
                         Spacer(Modifier.height(8.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            repeat(3) {
-                                ShimmerBox(modifier = Modifier.size(22.dp), shape = RoundedCornerShape(4.dp))
-                            }
-                        }
-
-                        Spacer(Modifier.height(24.dp))
-                        repeat(2) {
-                            ShimmerBox(
-                                modifier = Modifier.fillMaxWidth().height(60.dp),
-                                shape = RoundedCornerShape(12.dp)
-                            )
-                            Spacer(Modifier.height(8.dp))
-                        }
+                        ShimmerBox(modifier = Modifier.width(120.dp).height(16.dp), shape = RoundedCornerShape(8.dp))
+                        Spacer(Modifier.height(12.dp))
+                        ShimmerBox(modifier = Modifier.fillMaxWidth(0.9f).height(36.dp), shape = RoundedCornerShape(18.dp))
+                        Spacer(Modifier.height(20.dp))
+                        ShimmerBox(modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(16.dp))
+                        Spacer(Modifier.height(12.dp))
+                        ShimmerBox(modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(16.dp))
+                        Spacer(Modifier.height(12.dp))
+                        ShimmerBox(modifier = Modifier.fillMaxWidth().height(88.dp), shape = RoundedCornerShape(16.dp))
                     }
                 }
             }
-            Spacer(Modifier.height(16.dp))
         }
     }
 }
@@ -275,7 +255,7 @@ fun UserProfileDialog(
                             if (isExpanded) {
                                 Modifier.width(availableCardWidth).heightIn(max = minOf(800.dp, availableCardHeight))
                             } else {
-                                Modifier.width(availableCardWidth).heightIn(max = availableCardHeight).wrapContentHeight()
+                                Modifier.width(availableCardWidth).heightIn(max = minOf(620.dp, availableCardHeight)).wrapContentHeight()
                             }
                         )
                         .onSizeChanged { cardHeightPx = it.height }
@@ -297,6 +277,7 @@ fun ProfileCard(
     onOpenFriends: (() -> Unit)? = null,
     onExpand: (() -> Unit)? = null,
     onDismiss: (() -> Unit)? = null,
+    onClose: (() -> Unit)? = null,
     onEditBanner: (() -> Unit)? = null,
     onEditAvatar: (() -> Unit)? = null,
     customProfileOverride: me.lampu.lampcord.shared.model.CustomProfile? = null,
@@ -312,6 +293,7 @@ fun ProfileCard(
     showFrameArt: Boolean = true,
     showBottomFrame: Boolean = true,
     contentBottomPadding: Dp = 0.dp,
+    showActivity: Boolean = true,
     userStore: UserStore = koinInject(),
     clientProfileStore: ClientProfileStore = koinInject(),
     settingsStore: me.lampu.lampcord.shared.state.SettingsStore = koinInject(),
@@ -320,6 +302,13 @@ fun ProfileCard(
     val resolved = rememberProfileTheme(profile, customProfileOverride, clientProfileStore, settingsStore)
     val theme = resolved.theme
     val customProfile = resolved.customProfile
+
+    val cardInteractionSource = remember { MutableInteractionSource() }
+    val isCardHovered by cardInteractionSource.collectIsHoveredAsState()
+    val isDesktop = remember { getPlatformName() !in setOf("android", "ios") }
+    // Touch devices have no hover, so profile media animates continuously there. Reduced motion
+    // stays authoritative and turns animation off in every case.
+    val animateProfileMedia = !Settings.shared.reduceMotion && (!isDesktop || isCardHovered)
 
     val fallbackScrollState = rememberScrollState()
 
@@ -330,6 +319,7 @@ fun ProfileCard(
 
     BoxWithConstraints(
         modifier = modifier
+            .hoverable(cardInteractionSource)
             .then(if (showBorder) Modifier.background(theme.outerBorderBrush, outerShape).padding(4.dp) else Modifier)
     ) {
         val railTop = profileBannerHeight(maxWidth, isExpanded, bannerHeightOverride, bannerHeightRatio)
@@ -342,20 +332,20 @@ fun ProfileCard(
         val effectProduct = if (showFrameOverlay) effectSku?.let { profileStore.getEffect(it) } else null
         val frameProduct = if (showFrameArt) frameSku?.let { profileStore.getFrame(it) } else null
 
+        val contentShape = when {
+            showBorder -> innerShape
+            !isSidebar -> when {
+                isExpanded && topShape != null -> topShape
+                isExpanded -> expandedShape
+                else -> sheetShape
+            }
+            else -> null
+        }
+
         Column(
             modifier = Modifier
                 .then(if (isSidebar) Modifier.fillMaxSize() else if (fillAvailableHeight) Modifier.fillMaxWidth().fillMaxHeight() else Modifier.fillMaxWidth().wrapContentHeight())
-                .then(
-                    if (showBorder) Modifier.clip(innerShape)
-                    else if (!isSidebar) Modifier.clip(
-                        when {
-                            isExpanded && topShape != null -> topShape
-                            isExpanded -> expandedShape
-                            else -> sheetShape
-                        }
-                    )
-                    else Modifier
-                )
+                .then(if (contentShape != null) Modifier.clip(contentShape) else Modifier)
                 .background(theme.backgroundBrush)
         ) {
             CompositionLocalProvider(LocalContentColor provides theme.contentColor) {
@@ -363,21 +353,31 @@ fun ProfileCard(
                 var boardData by remember(profile.user.id) { mutableStateOf<ProfileBoard?>(null) }
                 var boardResolved by remember(profile.user.id) { mutableStateOf(false) }
                 val profileBoardApi: ProfileBoardApi = koinInject()
+                val cachedBoardState = remember(profile.user.id) { profileBoardApi.peekHasContent(profile.user.id) }
+                val knownBoardState = profile.widgets?.isNotEmpty() ?: cachedBoardState
 
-                LaunchedEffect(profile.user.id, showBoardTab) {
+                LaunchedEffect(profile.user.id, showBoardTab, knownBoardState) {
                     if (!showBoardTab) return@LaunchedEffect
+                    if (knownBoardState == false) {
+                        boardResolved = true
+                        return@LaunchedEffect
+                    }
                     boardData = profileBoardApi.load(profile.user.id)
                     boardResolved = true
                 }
 
-                val boardHasContent = boardResolved && boardData?.isEmpty == false
+                val boardHasContent = when (knownBoardState) {
+                    true -> !boardResolved || boardData?.isEmpty == false
+                    false -> false
+                    null -> boardResolved && boardData?.isEmpty == false
+                }
 
                 Column(
                     modifier = Modifier
                         .then(if (isSidebar || fillAvailableHeight) Modifier.weight(1f) else Modifier.wrapContentHeight())
                         .verticalScroll(scrollState ?: fallbackScrollState)
                 ) {
-                    ProfileBanner(profile, theme, isExpanded, bannerHeightOverride, topShape, bannerHeightRatio, bannerContentScale, onDismiss = onDismiss, onEdit = onEditBanner, customProfileOverride = customProfile)
+                    ProfileBanner(profile, theme, isExpanded, bannerHeightOverride, topShape, bannerHeightRatio, bannerContentScale, onDismiss = onDismiss, onEdit = onEditBanner, onClose = onClose, customProfileOverride = customProfile)
 
                     Column(modifier = Modifier.padding(start = if (isExpanded) { 16.dp } else 10.dp, end = 16.dp)) {
                         ProfileHeader(
@@ -385,28 +385,39 @@ fun ProfileCard(
                             theme = theme,
                             isExpanded = isExpanded,
                             avatarScale = avatarScale,
+                            animateDecorations = !Settings.shared.reduceMotion && (!isSidebar || animateProfileMedia),
                             onExpand = onExpand,
                             onDismiss = onDismiss,
                             onEditAvatar = onEditAvatar,
                             customProfileOverride = customProfile
                         )
 
-                        if (showBoardTab && boardHasContent) {
-                            PrimaryTabRow(
-                                selectedTabIndex = bodyTab,
-                                containerColor = Color.Transparent,
-                                contentColor = theme.contentColor,
-                                divider = {}
+                        if (showBoardTab && (!boardResolved || boardHasContent)) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 8.dp, bottom = 12.dp)
+                                    .clip(RoundedCornerShape(40.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceContainerLow, RoundedCornerShape(40.dp))
+                                    .height(48.dp),
+                                horizontalArrangement = Arrangement.Start,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Tab(
+                                SiteStyleTab(
                                     selected = bodyTab == 0,
                                     onClick = { bodyTab = 0 },
-                                    text = { Text("Main") }
+                                    icon = { Icons.Rounded.Person() },
+                                    label = "Main",
+                                    theme = theme,
+                                    modifier = Modifier.weight(1f).fillMaxHeight()
                                 )
-                                Tab(
+                                SiteStyleTab(
                                     selected = bodyTab == 1,
                                     onClick = { bodyTab = 1 },
-                                    text = { Text("Board") }
+                                    icon = { Icons.Rounded.SpaceDashboard() },
+                                    label = "Board",
+                                    theme = theme,
+                                    modifier = Modifier.weight(1f).fillMaxHeight()
                                 )
                             }
                         }
@@ -418,7 +429,9 @@ fun ProfileCard(
                                 isExpanded = isExpanded,
                                 showMemberSince = showMemberSince,
                                 showMutualsInConnections = showMutualsInConnections,
-                                onOpenFriends = onOpenFriends
+                                onOpenFriends = onOpenFriends,
+                                onExpand = onExpand,
+                                showActivity = showActivity
                             )
                         } else {
                             ProfileBoardContent(
@@ -428,7 +441,9 @@ fun ProfileCard(
                                 onBoardLoaded = { loaded ->
                                     boardData = loaded
                                     if (loaded != null) boardResolved = true
-                                }
+                                },
+                                contentColor = theme.contentColor,
+                                secondaryContentColor = theme.secondaryTextColor
                             )
                         }
                         if (contentBottomPadding > 0.dp) {
@@ -437,26 +452,86 @@ fun ProfileCard(
                     }
                 }
             }
-
-            if (!fillAvailableHeight) {
-                Spacer(Modifier.height(16.dp))
-            }
         }
 
-        if (showFrameOverlay && effectProduct != null) {
+        if (showFrameOverlay && effectProduct != null && Settings.shared.showProfileEffects) {
             ProfileEffectOverlay(
                 product = effectProduct,
-                modifier = Modifier.matchParentSize(),
-                animate = !Settings.shared.reduceMotion
+                modifier = Modifier
+                    .matchParentSize()
+                    .then(if (contentShape != null) Modifier.clip(contentShape) else Modifier),
+                animate = !Settings.shared.reduceMotion && (!isSidebar || animateProfileMedia)
             )
         }
 
-        if (showFrameArt && frameProduct != null) {
+        if (showFrameArt && frameProduct != null && Settings.shared.showProfileFrames) {
             ProfileFrameOverlay(
                 product = frameProduct,
                 modifier = Modifier.matchParentSize(),
                 railTop = railTop,
                 showBottom = showBottomFrame
+            )
+        }
+    }
+}
+
+
+
+
+@Composable
+private fun SiteStyleTab(
+    selected: Boolean,
+    onClick: () -> Unit,
+    icon: @Composable () -> ImageVector,
+    label: String,
+    theme: ProfileTheme,
+    modifier: Modifier = Modifier
+) {
+    val progress by animateFloatAsState(
+        targetValue = if (selected) 1f else 0f,
+        animationSpec = if (Settings.shared.reduceMotion) snap() else tween(durationMillis = 200),
+        label = "ProfileTabIndicator"
+    )
+    val selectedIndicator = theme.buttonColor
+    val baseContentColor = theme.customTextColor ?: theme.contentColor
+    val contentColor = if (selected) {
+        theme.buttonTextColor
+    } else {
+        baseContentColor.copy(alpha = 0.82f)
+    }
+
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(40.dp))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .graphicsLayer {
+                    alpha = progress
+                    scaleX = 0.32f + 0.68f * progress
+                }
+                .background(selectedIndicator, RoundedCornerShape(40.dp))
+        )
+        Row(
+            modifier = Modifier.padding(horizontal = 24.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = icon(),
+                contentDescription = null,
+                modifier = Modifier.size(24.dp),
+                tint = contentColor
+            )
+            Text(
+                text = label,
+                color = contentColor,
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }

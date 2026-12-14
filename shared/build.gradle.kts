@@ -12,11 +12,6 @@ compose.resources {
     packageOfResClass = "me.lampu.lampcord.shared.generated.resources"
 }
 
-val unpackTwemoji = tasks.register<Sync>("unpackTwemoji") {
-    from(zipTree("src/commonMain/twemoji.zip"))
-    into(layout.buildDirectory.dir("generated/twemojiResources"))
-}
-
 val voiceDesktopDir = rootProject.layout.buildDirectory.dir("voice-desktop")
 val configureVoiceDesktop = tasks.register<Exec>("configureVoiceDesktop") {
     inputs.file(rootProject.file("native/voice/CMakeLists.txt"))
@@ -44,7 +39,11 @@ val generateAppVersion = tasks.register("generateAppVersion") {
     val nightlyBuild = providers.gradleProperty("nightlyBuild").orNull?.toIntOrNull() ?: 0
     // Fork releases (Ichiro786/Lampcord) carry their CI run number so every build is newer than the last.
     val forkBuild = providers.gradleProperty("forkBuild").orNull?.toIntOrNull() ?: 0
+    val nightlyCommit = providers.gradleProperty("nightlyCommit").orNull
+        ?.trim()
+        ?.takeIf { it.isNotBlank() && it.all { c -> c.isDigit() || c.lowercaseChar() in 'a'..'f' } }
     val version = when {
+        nightlyCommit != null -> "$appVersion+$nightlyCommit"
         nightlyBuild > 0 -> "$appVersion-nightly.$nightlyBuild"
         forkBuild > 0 -> "$appVersion-fork.$forkBuild"
         else -> appVersion
@@ -52,6 +51,7 @@ val generateAppVersion = tasks.register("generateAppVersion") {
     val output = generatedUpdateDir.map { it.file("me/lampu/lampcord/shared/update/AppVersion.kt") }
     inputs.property("version", version)
     inputs.property("nightlyBuild", nightlyBuild.toString())
+    inputs.property("nightlyCommit", nightlyCommit ?: "")
     outputs.file(output)
     doLast {
         val file = output.get().asFile
@@ -81,7 +81,11 @@ kotlin {
 
     android {
         namespace = "me.lampu.lampcord.shared"
-        compileSdk = 37
+        compileSdk {
+        version = release(37) {
+            minorApiLevel = 1
+        }
+    }
         minSdk = 24
 
         androidResources {
@@ -124,6 +128,7 @@ kotlin {
             dependencies {
                 implementation(libs.slf4j.simple)
                 implementation(libs.ktor.client.cio)
+                implementation(libs.ktor.client.okhttp)
             }
         }
         getByName("androidMain").dependsOn(jvmSharedMain)
@@ -131,7 +136,6 @@ kotlin {
         getByName("desktopMain").resources.srcDir(packageVoiceDesktop)
 
         commonMain {
-            resources.srcDir(unpackTwemoji)
             kotlin.srcDir(files(generatedUpdateDir).builtBy(generateAppVersion))
         }
 
@@ -161,6 +165,7 @@ kotlin {
             implementation(libs.multiplatform.settings.no.arg)
 
             api(libs.androidx.navigation3.runtime)
+            api(libs.androidx.navigationevent.compose)
 
             implementation(libs.room.runtime)
             implementation(libs.sqlite.bundled)
@@ -170,6 +175,7 @@ kotlin {
 
             implementation(libs.coil.compose)
             implementation(libs.coil.network.ktor3)
+            implementation(libs.coil.svg)
             implementation(libs.composeWebview)
         }
 
@@ -194,8 +200,17 @@ kotlin {
                 implementation(libs.androidx.activity.compose)
                 implementation(libs.androidx.media3.exoplayer)
                 implementation(libs.androidx.media3.ui)
+                implementation(libs.androidx.camera.camera2)
+                implementation(libs.androidx.camera.lifecycle)
+                implementation(libs.androidx.camera.view)
+                implementation(libs.mlkit.barcode.scanning)
                 implementation(libs.androidx.security.crypto)
+                implementation(libs.androidx.core.ktx)
+                implementation(libs.androidx.credentials)
+                implementation(libs.androidx.credentials.play.services)
                 implementation(libs.coil.gif)
+                implementation(libs.shizuku.api)
+                implementation(libs.shizuku.provider)
 
                 implementation(libs.androidx.navigation3.ui)
             }

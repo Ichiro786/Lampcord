@@ -25,6 +25,8 @@ class UpdateAssetTest {
         val linux = asset("lampcord-desktop-linux-x64-1.0.0.AppImage")
         val windows = asset("lampcord-desktop-windows-x64-1.0.0.zip")
         val android = asset("lampcord-android-1.0.0.apk")
+        val macArm64 = asset("lampcord-desktop-macos-arm64-1.0.0.dmg")
+        val macX64 = asset("lampcord-desktop-macos-x64-1.0.0.dmg")
 
         assertTrue(UpdateTarget.LINUX.matches(linux))
         assertFalse(UpdateTarget.LINUX.matches(windows))
@@ -35,6 +37,12 @@ class UpdateAssetTest {
 
         assertTrue(UpdateTarget.ANDROID.matches(android))
         assertFalse(UpdateTarget.ANDROID.matches(linux))
+
+        assertTrue(UpdateTarget.MACOS_ARM64.matches(macArm64))
+        assertFalse(UpdateTarget.MACOS_ARM64.matches(macX64))
+
+        assertTrue(UpdateTarget.MACOS_X64.matches(macX64))
+        assertFalse(UpdateTarget.MACOS_X64.matches(macArm64))
     }
 
     @Test
@@ -249,5 +257,84 @@ class UpdateAssetTest {
                 asset("lampcord-desktop-linux-x64-1.0.0.AppImage", state = "new")
             )
         )
+    }
+
+    @Test
+    fun `linux picks the AppImage from mixed assets regardless of order or other versions`() {
+        val appImage = asset("lampcord-desktop-linux-x64-1.0.8.AppImage")
+        val deb = asset("lampcord-desktop-linux-x64-1.0.9.deb")
+        val jar = asset("lampcord-desktop-linux-x64-1.0.10.jar")
+        val rpm = asset("lampcord-desktop-linux-x64-1.1.0.rpm")
+
+        listOf(
+            listOf(deb, appImage, jar, rpm),
+            listOf(rpm, jar, deb, appImage),
+            listOf(appImage, rpm, jar, deb),
+        ).forEach { assets ->
+            val release = GitHubRelease(tagName = "v1.0.8", assets = assets)
+            assertEquals(appImage.name, release.bestAsset(UpdateTarget.LINUX)?.name, "assets=$assets")
+        }
+    }
+
+    @Test
+    fun `a nightly with only non-AppImage Linux assets is not offered to Linux`() {
+        val debOnly = GitHubRelease(
+            tagName = "v1.0.9-nightly.1",
+            prerelease = true,
+            assets = listOf(asset("lampcord-desktop-linux-x64-1.0.9.deb")),
+        )
+        val withAppImage = GitHubRelease(
+            tagName = "v1.0.8-nightly.2",
+            prerelease = true,
+            assets = listOf(asset("lampcord-desktop-linux-x64-1.0.8.AppImage")),
+        )
+
+        assertEquals(withAppImage, listOf(debOnly, withAppImage).latestNightlyFor(UpdateTarget.LINUX))
+    }
+
+    @Test
+    fun `windows still prefers the NSIS setup exe over the portable zip`() {
+        val release = GitHubRelease(
+            tagName = "v1.0.8",
+            assets = listOf(
+                asset("lampcord-desktop-windows-x64-1.0.8.zip"),
+                asset("lampcord-desktop-windows-x64-1.0.8-setup.exe"),
+            ),
+        )
+
+        assertEquals(
+            "lampcord-desktop-windows-x64-1.0.8-setup.exe",
+            release.bestAsset(UpdateTarget.WINDOWS)?.name,
+        )
+    }
+
+    @Test
+    fun `nightly commit metadata survives asset name parsing`() {
+        val release = GitHubRelease(tagName = "nightly", prerelease = true)
+        val apk = asset("lampcord-android-1.0.8+d0f23f1.apk")
+
+        assertEquals("1.0.8+d0f23f1", release.offeredVersion(apk, UpdateTarget.ANDROID))
+        assertEquals("d0f23f1", nightlyBuildCommit("1.0.8+d0f23f1"))
+        assertNull(nightlyBuildCommit("1.0.8"))
+    }
+
+    @Test
+    fun `a rolling nightly is detected from its digest, not just its version`() {
+        val installed = "a".repeat(64)
+        val newest = "b".repeat(64)
+        val sameBuild = checkNightly("1.0.8+d0f23f1", "d0f23f1f4c1", "sha256:$installed", installed)
+        assertFalse(sameBuild.available)
+        assertEquals(installed, sameBuild.installedDigest)
+
+        val confirming = checkNightly("1.0.8+d0f23f1", "d0f23f1f4c1", "sha256:$newest", installed)
+        assertFalse(confirming.available)
+        assertEquals(newest, confirming.installedDigest, "a matching commit confirms the published digest")
+
+        val newer = checkNightly("1.0.8+d0f23f1", "d589d3a7bc12", "sha256:$newest", installed)
+        assertTrue(newer.available)
+        assertEquals(installed, newer.installedDigest)
+
+        val repeated = checkNightly("1.0.8+d0f23f1", "d589d3a7bc12", "sha256:$newest", newest)
+        assertFalse(repeated.available)
     }
 }

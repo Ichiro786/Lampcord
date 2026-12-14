@@ -26,7 +26,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.ui.input.pointer.*
-import androidx.compose.material3.Icon
+import me.lampu.lampcord.shared.ui.icons.Icon
 import me.lampu.lampcord.shared.ui.icons.Icons
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
@@ -53,7 +53,7 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import kotlin.math.roundToInt
 import me.lampu.lampcord.shared.model.customEmojiCdnUrl
-import me.lampu.lampcord.shared.model.toTwemojiUrl
+import me.lampu.lampcord.shared.model.toUnicodeEmojiUrl
 import me.lampu.lampcord.shared.state.GuildStore
 import me.lampu.lampcord.shared.state.NavigationStore
 import me.lampu.lampcord.shared.state.ProfileStore
@@ -165,7 +165,7 @@ fun DiscordMarkdownText(
         }
         annotatedString.getStringAnnotations("UNICODE_EMOJI", 0, annotatedString.length).forEach { annotation ->
             val emoji = annotation.item
-            val url = emoji.toTwemojiUrl()
+            val url = emoji.toUnicodeEmojiUrl()
             val key = "UNICODE_EMOJI:$emoji:${annotation.start}"
             map[key] = InlineTextContent(
                 Placeholder(emojiSize, emojiSize, PlaceholderVerticalAlign.Center)
@@ -188,7 +188,12 @@ fun DiscordMarkdownText(
                         )
                     }
                     if (loadFailed || url.isEmpty()) {
-                        Text(text = emoji, fontSize = if (isJumbo) 34.sp else 17.sp)
+                        val customFont = remember(me.lampu.lampcord.shared.settings.Settings.shared.emojiPack, me.lampu.lampcord.shared.settings.Settings.shared.customEmojiPackPath) {
+                            if (me.lampu.lampcord.shared.settings.Settings.shared.emojiPack == me.lampu.lampcord.shared.settings.EmojiPack.CUSTOM)
+                                me.lampu.lampcord.shared.utils.customEmojiFontFamily(me.lampu.lampcord.shared.settings.Settings.shared.customEmojiPackPath)
+                            else null
+                        }
+                        Text(text = emoji, fontSize = if (isJumbo) 34.sp else 17.sp, fontFamily = customFont)
                     }
                 }
             }
@@ -211,14 +216,14 @@ fun DiscordMarkdownText(
                     )
 
                     value == DiscordLinkResolver.FILE_ICON -> Icon(
-                        Icons.Filled.Description,
+                        Icons.Filled.Description(),
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.fillMaxSize()
                     )
 
                     else -> Icon(
-                        Icons.Rounded.ChatBubble,
+                        Icons.Rounded.ChatBubble(),
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.fillMaxSize()

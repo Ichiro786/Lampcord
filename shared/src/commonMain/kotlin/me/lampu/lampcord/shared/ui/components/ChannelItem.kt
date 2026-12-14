@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
+import me.lampu.lampcord.shared.ui.icons.Icon
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -24,6 +25,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -47,6 +49,9 @@ import org.koin.compose.koinInject
 import me.lampu.lampcord.shared.ui.kit.combinedClickableCursor
 
 @OptIn(ExperimentalFoundationApi::class)
+private fun isRulesChannel(channel: Channel, guild: me.lampu.lampcord.shared.model.Guild?): Boolean =
+    guild?.rules_channel_id != null && guild.rules_channel_id == channel.id
+
 @Composable
 fun ChannelItem(
     channel: Channel,
@@ -129,32 +134,41 @@ fun ChannelItem(
         else PermissionHelper.isChannelPrivate(guild, channel)
     }
 
-    val contextMenuItems = remember(channel, userSettings, isMuted, isFavorite, favoritesEnabled, canView, canManageChannel) {
+    val contextMenuItems = remember(channel, userSettings, isMuted, isFavorite, favoritesEnabled, canView, canManageChannel, isMobile) {
         val items = mutableListOf<ContextMenuItem>()
         if (canView) {
+            if (isMobile && (channel.type == 2 || channel.type == 13)) {
+                items.add(ContextMenuItem("Open Chat", { Icons.Filled.Chat() }, onClick = {
+                    if (navigationStore.isFavoritesSelected && guild != null) {
+                        navigationStore.selectFavoriteChannel(channel) { gatewayManager.sendSubscription(it) }
+                    } else {
+                        navigationStore.selectChannel(channel, explicitlySelected = true)
+                    }
+                    voiceStore.isVoiceChatTextVisible = true
+                }, group = "Primary"))
+            }
+
             if (isDmChannel) {
                 val recipientId = channel.recipients?.firstOrNull()?.id ?: channel.recipient_ids?.firstOrNull()
                 if (recipientId != null) {
-                    items.add(ContextMenuItem("Profile", Icons.Filled.AccountCircle, onClick = {
+                    items.add(ContextMenuItem("Profile", { Icons.Filled.AccountCircle() }, onClick = {
                         profileStore.showProfile(recipientId, null)
                     }, group = "Primary"))
                 }
             }
 
-            items.add(ContextMenuItem("Mark as Read", Icons.Filled.Check, onClick = {
-                scope.launch {
-                    readStateStore.mostRecentMessageId(channel)?.let { readStateStore.ackMessage(channel.id, it) }
-                }
+            items.add(ContextMenuItem("Mark as Read", { Icons.Filled.Check() }, onClick = {
+                readStateStore.markChannelRead(channel.id)
             }, group = "Primary"))
             
-            items.add(ContextMenuItem(if (isMuted) "Unmute Channel" else "Mute Channel", if (isMuted) Icons.Filled.Notifications else Icons.AutoMirrored.Filled.VolumeOff, onClick = {
+            items.add(ContextMenuItem(if (isMuted) "Unmute Channel" else "Mute Channel", { if (isMuted) Icons.Filled.Notifications() else Icons.AutoMirrored.Filled.VolumeOff() }, onClick = {
                 guildStore.toggleMuteChannel(channel.guild_id ?: "@me", channel.id)
             }, group = "Primary"))
 
             if (favoritesEnabled && channel.guild_id != null && channel.type != 4) {
                 items.add(ContextMenuItem(
                     if (isFavorite) "Remove from Favorites" else "Add to Favorites",
-                    Icons.Rounded.Star,
+                    { Icons.Rounded.Star() },
                     onClick = { favoritesStore.toggle(channel.id) },
                     group = "Primary"
                 ))
@@ -164,12 +178,12 @@ fun ChannelItem(
                 else PermissionHelper.hasPermission(member, guild, channel, Permission.MANAGE_THREADS, currentUser?.id)
             
             if (canManageThreads) {
-                items.add(ContextMenuItem("Threads", Icons.Rounded.Forum, onClick = {
+                items.add(ContextMenuItem("Threads", { Icons.Rounded.Forum() }, onClick = {
                     navigationStore.isThreadPanelVisible = true
                 }, group = "Primary"))
             }
 
-            items.add(ContextMenuItem("Notification Settings", Icons.Filled.Notifications, onClick = {
+            items.add(ContextMenuItem("Notification Settings", { Icons.Filled.Notifications() }, onClick = {
                 showNotificationsSheet = true
             }, group = "Primary"))
             
@@ -177,22 +191,22 @@ fun ChannelItem(
                 else PermissionHelper.hasPermission(member, guild, channel, Permission.CREATE_INSTANT_INVITE, currentUser?.id)
 
             if (canCreateInvite && channel.type != 4 && channel.type != 2 && channel.type != 13) {
-                items.add(ContextMenuItem("Invite People", Icons.Filled.PersonAdd, onClick = {
+                items.add(ContextMenuItem("Invite People", { Icons.Filled.PersonAdd() }, onClick = {
                     showInviteDialog = true
                 }, group = "Primary"))
             }
             if (!isDmChannel && canManageChannel) {
-                items.add(ContextMenuItem("Channel Settings", Icons.Filled.Settings, onClick = {
+                items.add(ContextMenuItem("Channel Settings", { Icons.Filled.Settings() }, onClick = {
                     navigationStore.openChannelSettings(channel)
                 }, group = "Primary"))
             }
         }
-        items.add(ContextMenuItem("Copy Link", Icons.Filled.Link, onClick = {
+        items.add(ContextMenuItem("Copy Link", { Icons.Filled.Link() }, onClick = {
             val guildId = channel.guild_id ?: "@me"
             setClipboardText("https://discord.com/channels/$guildId/${channel.id}")
         }, group = "Utilities"))
         if (userSettings?.developer_mode == true) {
-            items.add(ContextMenuItem("Copy ID", Icons.Filled.Dns, onClick = { setClipboardText(channel.id) }, group = "Developer"))
+            items.add(ContextMenuItem("Copy ID", { Icons.Filled.Dns() }, onClick = { setClipboardText(channel.id) }, group = "Developer"))
         }
         items
     }
@@ -203,10 +217,10 @@ fun ChannelItem(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
                     imageVector = when(channel.type) {
-                        15 -> Icons.Rounded.Forum
-                        2, 13 -> Icons.AutoMirrored.Filled.VolumeUp
-                        5 -> Icons.Filled.Campaign
-                        else -> Icons.Filled.Tag
+                        15 -> Icons.Rounded.Forum()
+                        2, 13 -> Icons.AutoMirrored.Filled.VolumeUp()
+                        5 -> Icons.Filled.Campaign()
+                        else -> Icons.Filled.Tag()
                     },
                     contentDescription = null,
                     modifier = Modifier.size(24.dp),
@@ -230,9 +244,9 @@ fun ChannelItem(
             verticalArrangement = Arrangement.Center
         ) {
             val (itemHeight, iconSize) = when (settingsStore.messageSpacingMode) {
-                me.lampu.lampcord.shared.settings.MessageSpacingMode.COMPACT -> 28.dp to 24.dp
-                me.lampu.lampcord.shared.settings.MessageSpacingMode.DEFAULT -> 36.dp to 24.dp
-                me.lampu.lampcord.shared.settings.MessageSpacingMode.SPACIOUS -> 44.dp to 24.dp
+                me.lampu.lampcord.shared.settings.MessageSpacingMode.COMPACT -> 32.dp to 18.dp
+                me.lampu.lampcord.shared.settings.MessageSpacingMode.DEFAULT -> 38.dp to 18.dp
+                me.lampu.lampcord.shared.settings.MessageSpacingMode.SPACIOUS -> 44.dp to 18.dp
             }
 
             Box(
@@ -242,10 +256,13 @@ fun ChannelItem(
                 contentAlignment = Alignment.CenterStart
             ) {
                 if (isUnread && !isMuted && !isSelected && canView) {
+                    // Unread channel indicator: demicircle at the panel edge
+                    // (8dp dot half-clipped by the row gutter).
                     Box(
                         modifier = Modifier
-                            .size(width = 4.dp, height = 12.dp)
-                            .clip(MaterialTheme.shapes.extraSmall)
+                            .offset(x = (-4).dp)
+                            .size(8.dp)
+                            .clip(CircleShape)
                             .background(MaterialTheme.colorScheme.onSurface)
                     )
                 }
@@ -255,7 +272,7 @@ fun ChannelItem(
                         .fillMaxWidth()
                         .height(itemHeight)
                         .padding(horizontal = 8.dp)
-                        .clip(MaterialTheme.shapes.small)
+                        .clip(RoundedCornerShape(50))
                         .combinedClickableCursor(
                             interactionSource = interactionSource,
                             indication = indication,
@@ -275,64 +292,79 @@ fun ChannelItem(
                                 }
                             }
                         ),
-                    color = if (isSelected) 
-                        MaterialTheme.colorScheme.surfaceContainerHigh 
-                    else Color.Transparent,
-                    shape = MaterialTheme.shapes.small,
+                    color = when {
+                        isSelected -> MaterialTheme.colorScheme.secondaryContainer
+                        isHovered -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.55f)
+                        else -> Color.Transparent
+                    },
+                    shape = RoundedCornerShape(50),
                 ) {
                     Row(
                         modifier = Modifier
-                            .padding(horizontal = 10.dp)
+                            .padding(horizontal = 8.dp)
                             .alpha(if (isMuted && !isSelected) 0.5f else 1f),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         val contentColor = when {
-                            isSelected -> MaterialTheme.colorScheme.onSurface
+                            isSelected -> MaterialTheme.colorScheme.onSecondaryContainer
                             isUnread && !isMuted && canView -> MaterialTheme.colorScheme.onSurface
                             isHovered -> MaterialTheme.colorScheme.onSurface
                             else -> MaterialTheme.colorScheme.onSurfaceVariant
                         }
-                        
-                        val iconAlpha = if (isSelected || (isUnread && !isMuted) || isHovered) 1f else 0.6f
 
-                        Box(modifier = Modifier.size(iconSize)) {
-                            Icon(
-                                imageVector = if (!canView) {
-                                    if (isSelected) Icons.Filled.Lock else Icons.Rounded.Lock
-                                } else when(channel.type) {
-                                    15 -> if (isSelected) Icons.Filled.Forum else Icons.Rounded.Forum
-                                    2, 13 -> if (isSelected) Icons.AutoMirrored.Filled.VolumeUp else Icons.AutoMirrored.Rounded.VolumeUp
-                                    5 -> if (isSelected) Icons.Filled.Campaign else Icons.Rounded.Campaign
-                                    10, 11, 12 -> if (isSelected) Icons.Filled.Tag else Icons.Rounded.Tag
-                                    else -> if (isSelected) Icons.Filled.Tag else Icons.Rounded.Tag
-                                },
-                                contentDescription = null,
-                                modifier = Modifier.matchParentSize(),
-                                tint = contentColor.copy(alpha = iconAlpha)
-                            )
-                            
-                            if (canView && isPrivate && channel.type != 4) {
-                                Surface(
-                                    modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .offset(x = 2.dp, y = (-2).dp)
-                                        .size(12.dp),
-                                    shape = CircleShape,
-                                    color = if (isSelected)
-                                        MaterialTheme.colorScheme.surfaceContainerHigh
-                                    else MaterialTheme.colorScheme.surface,
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Lock,
-                                        contentDescription = null,
-                                        modifier = Modifier.padding(1.dp).fillMaxSize(),
-                                        tint = contentColor.copy(alpha = iconAlpha)
-                                    )
-                                }
+                        val iconAlpha = when {
+                            isSelected || (isUnread && !isMuted && canView) || isHovered -> 1f
+                            isMuted -> 0.45f
+                            else -> 0.7f
+                        }
+
+                        Box(modifier = Modifier.size(me.lampu.lampcord.shared.ui.icons.packIconSize(iconSize))) {
+                            val isRules = isRulesChannel(channel, guild)
+                            val baseVector = if (isRules) {
+                                me.lampu.lampcord.shared.ui.icons.IconsDiscord.BookCheck()
+                            } else when (channel.type) {
+                                15 -> Icons.Filled.Forum()
+                                2, 13 -> Icons.Filled.VoiceNormal()
+                                5 -> Icons.Filled.Announcements()
+                                10, 11, 12 -> Icons.Filled.ChannelListMagnifyingGlass()
+                                else -> Icons.Filled.Text()
                             }
+                            val baseAsset = if (isRules) {
+                                "BookCheckIcon"
+                            } else when (channel.type) {
+                                15 -> "ForumIcon"
+                                2, 13 -> "VoiceNormalIcon"
+                                5 -> "AnnouncementsIcon"
+                                10, 11, 12 -> "ChannelListMagnifyingGlassIcon"
+                                else -> "TextIcon"
+                            }
+                            val lockVector = when (channel.type) {
+                                15 -> Icons.Filled.ChannelForumLock()
+                                2, 13 -> Icons.Filled.VoiceLock()
+                                5 -> Icons.Filled.AnnouncementsLock()
+                                else -> Icons.Filled.ChannelTextLock()
+                            }
+                            val lockAsset = when (channel.type) {
+                                15 -> "ForumLockIcon"
+                                2, 13 -> "VoiceLockIcon"
+                                5 -> "AnnouncementsLockIcon"
+                                else -> "TextLockIcon"
+                            }
+                            ChannelIcon(
+                                baseAssetName = baseAsset,
+                                baseFallback = baseVector,
+                                lockAssetName = lockAsset,
+                                lockFallback = lockVector,
+                                locked = isPrivate || !canView,
+                                contentDescription = null,
+                                tint = contentColor.copy(alpha = iconAlpha),
+                                modifier = Modifier.matchParentSize(),
+                                badgeSize = 9.dp,
+                                badgeBackground = MaterialTheme.colorScheme.background
+                            )
                         }
                         
-                        Spacer(modifier = Modifier.width(12.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
 
                         val displayName = remember(channel.name) {
                             me.lampu.lampcord.shared.utils.CleanUtils.cleanChannelName(channel.name ?: "unnamed")
@@ -341,7 +373,9 @@ fun ChannelItem(
                         Text(
                             text = displayName,
                             style = MaterialTheme.typography.bodyLarge.copy(
-                                fontWeight = if (isUnread && !isMuted) FontWeight.Bold else FontWeight.Medium
+                                fontSize = 16.sp,
+                                lineHeight = 20.sp,
+                                fontWeight = FontWeight.Normal
                             ),
                             color = contentColor,
                             maxLines = 1,
@@ -382,7 +416,7 @@ fun ChannelItem(
                             ) {
                                 Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 4.dp)) {
                                     Text(
-                                        text = mentionCount.toString(),
+                                        text = if (mentionCount > 99) "99+" else mentionCount.toString(),
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onError,
                                         fontWeight = FontWeight.Bold
@@ -397,7 +431,7 @@ fun ChannelItem(
                                 modifier = Modifier.size(24.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Filled.Chat,
+                                    imageVector = Icons.Filled.Chat(),
                                     contentDescription = "Open Chat",
                                     modifier = Modifier.size(16.dp),
                                     tint = if (voiceStore.isVoiceChatTextVisible) MaterialTheme.colorScheme.primary else contentColor
@@ -444,7 +478,15 @@ fun ChannelItem(
     if (showVoiceJoinSheet) {
         VoiceJoinSheet(
             channel = channel,
-            onDismiss = { showVoiceJoinSheet = false }
+            onDismiss = { showVoiceJoinSheet = false },
+            onOpenChat = {
+                if (navigationStore.isFavoritesSelected && guild != null) {
+                    navigationStore.selectFavoriteChannel(channel) { gatewayManager.sendSubscription(it) }
+                } else {
+                    navigationStore.selectChannel(channel, explicitlySelected = true)
+                }
+                voiceStore.isVoiceChatTextVisible = true
+            }
         )
     }
 }
@@ -454,6 +496,7 @@ fun ChannelItem(
 fun VoiceJoinSheet(
     channel: Channel,
     onDismiss: () -> Unit,
+    onOpenChat: () -> Unit,
     voiceStore: VoiceStore = koinInject()
 ) {
     val join = rememberVoiceJoin(voiceStore)
@@ -485,13 +528,27 @@ fun VoiceJoinSheet(
                     containerColor = Color(0xFF23A559)
                 )
             ) {
-                Icon(Icons.Filled.Call, null)
+                Icon(Icons.Filled.Call(), null)
                 Spacer(Modifier.width(8.dp))
                 Text(stringResource(Res.string.join_voice))
             }
             
             Spacer(Modifier.height(8.dp))
-            
+
+            OutlinedButton(
+                onClick = {
+                    onOpenChat()
+                    onDismiss()
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(Icons.Filled.Chat(), null)
+                Spacer(Modifier.width(8.dp))
+                Text("Open Chat")
+            }
+
+            Spacer(Modifier.height(8.dp))
+
             TextButton(
                 onClick = onDismiss,
                 modifier = Modifier.fillMaxWidth()
@@ -530,7 +587,7 @@ fun VoiceParticipantSidebarItem(
         val u = currentUser
         AvatarWithDecoration(
             avatarUrl = avatarUrl,
-            decorationData = member?.avatar_decoration_data ?: user?.avatar_decoration_data,
+            decorationData = if (Settings.shared.showAvatarDecorations) member?.avatar_decoration_data ?: user?.avatar_decoration_data else null,
             size = 18.dp,
             status = presenceStore.getUserStatus(state.user_id, u?.id, settingsStore.userSettings?.status)
         )
@@ -551,7 +608,7 @@ fun VoiceParticipantSidebarItem(
         )
         if (state.self_mute || state.mute) {
             Icon(
-                imageVector = Icons.Filled.MicOff,
+                imageVector = Icons.Filled.MicOff(),
                 contentDescription = null,
                 modifier = Modifier.size(10.dp),
                 tint = MaterialTheme.colorScheme.error
@@ -560,7 +617,7 @@ fun VoiceParticipantSidebarItem(
         if (state.self_deaf || state.deaf) {
             Spacer(Modifier.width(2.dp))
             Icon(
-                imageVector = Icons.Filled.HeadsetOff,
+                imageVector = Icons.Filled.HeadsetOff(),
                 contentDescription = null,
                 modifier = Modifier.size(10.dp),
                 tint = MaterialTheme.colorScheme.error

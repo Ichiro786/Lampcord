@@ -2,6 +2,8 @@ package me.lampu.lampcord.shared.utils
 
 import android.content.ContentUris
 import android.os.Build
+import android.webkit.CookieManager
+import android.webkit.WebView
 import android.provider.MediaStore
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -241,8 +243,9 @@ actual fun writeInternalFile(name: String, content: String) {
 
 actual fun writeInternalBytes(name: String, content: ByteArray) {
     val dir = AndroidContext.context.filesDir
-    if (!dir.exists()) dir.mkdirs()
-    java.io.File(dir, name).writeBytes(content)
+    val file = java.io.File(dir, name)
+    file.parentFile?.mkdirs()
+    file.writeBytes(content)
 }
 
 actual fun readInternalFile(name: String): String? {
@@ -256,6 +259,10 @@ actual fun checkInternalFileExists(name: String): Boolean {
 
 actual fun deleteInternalFile(name: String): Boolean {
     return java.io.File(AndroidContext.context.filesDir, name).delete()
+}
+
+actual fun deleteInternalDirectory(name: String): Boolean {
+    return java.io.File(AndroidContext.context.filesDir, name).deleteRecursively()
 }
 
 actual fun getInternalFilePath(name: String): String {
@@ -482,3 +489,19 @@ actual fun openDownloadsFolderAndSelect(filename: String) {
 }
 
 actual fun isEmbeddedWebViewAvailable(): Boolean = true
+
+actual fun configureCaptchaWebView(native: Any) {
+    val webView = native as? WebView ?: return
+    // The WebView library applies its own settings after onCreated, so defer ours.
+    webView.post {
+        webView.settings.apply {
+            domStorageEnabled = true
+            useWideViewPort = true
+            loadWithOverviewMode = true
+        }
+        CookieManager.getInstance().apply {
+            setAcceptCookie(true)
+            setAcceptThirdPartyCookies(webView, true)
+        }
+    }
+}

@@ -25,6 +25,8 @@ import me.lampu.lampcord.shared.gateway.GatewayManager
 import me.lampu.lampcord.shared.gateway.VoiceGatewayManager
 import me.lampu.lampcord.shared.notifications.MessageNotifier
 import me.lampu.lampcord.shared.notifications.PushTokenRegistrar
+import me.lampu.lampcord.shared.oauth.OAuthApi
+import me.lampu.lampcord.shared.oauth.OAuthAuthorizationHandler
 import me.lampu.lampcord.shared.update.updateModule
 import me.lampu.lampcord.shared.state.*
 import me.lampu.lampcord.shared.state.handlers.*
@@ -66,6 +68,7 @@ val apiModule = module {
     single { ApplicationApi(get()) }
     single { ProfileBoardApi(get()) }
     single { SessionApi(get()) }
+    single { OAuthApi(get()) }
 }
 
 val databaseModule = module {
@@ -97,7 +100,7 @@ val storeModule = module {
     single { UserStore() }
     single { EntityStore(get()) }
     single { SelectionStore() }
-    single { ReadStateStore(get(), get(), get()) }
+    single { ReadStateStore(get(), get(), get(), get(), get(), get()) }
     single { UserGuildSettingsStore() }
     single { AppErrorStore() }
     single { PresenceStore(userApi = get()) }
@@ -124,7 +127,8 @@ val storeModule = module {
     single {
         VoiceStore(
             gatewayManager = get(), voiceGatewayManager = get(), channelApi = get(), userStore = get(),
-            guildStore = get(), settingsStore = get(), json = get(), scope = get()
+            guildStore = get(), settingsStore = get(), json = get(), scope = get(),
+            readStateStore = get()
         )
     }
     single {
@@ -139,7 +143,18 @@ val storeModule = module {
             userStore = get(), commandStore = get(), guildApi = get(), presenceStore = get()
         )
     }
-    single { CommandStore(guildApi = get(), gatewayManager = get(), scope = get()) }
+    single {
+        CommandStore(
+            guildApi = get(),
+            userApi = get(),
+            restClient = get(),
+            messageStore = get(),
+            userStore = get(),
+            errorStore = get(),
+            gatewayManager = get(),
+            scope = get()
+        )
+    }
     single { ExperimentStore() }
     single { BadgeStore(httpClient = get(), json = get(), scope = get()) }
     single { FinderStore(guildStore = get(), userStore = get(), navigationStoreProvider = { get() }, gatewayManager = get(), scope = get()) }
@@ -149,6 +164,7 @@ val storeModule = module {
     single { TokenStore(json = get()) }
     single { SettingsStore(userApi = get()) }
     single { FavoritesStore(json = get()) }
+    single { DmCategoriesStore(json = get()) }
     single { ThemeStore(scope = get()) }
     single {
         NavigationStore(
@@ -159,6 +175,7 @@ val storeModule = module {
         )
     }
     single { NotificationStore(scope = get()) }
+    single { OAuthAuthorizationHandler(get(), get(), get()) }
     single {
         ChannelNavigator(
             navigationStore = get(), entityStore = get(), gatewayManager = get(), scope = get()
@@ -195,7 +212,8 @@ val storeModule = module {
     single {
         GuildEventHandler(
             json = get(), entityStore = get(), guildStore = get(), navigationStore = get(),
-            settingsStore = get(), userStore = get(), presenceStore = get()
+            settingsStore = get(), userStore = get(), presenceStore = get(),
+            readStateStore = get()
         )
     }
     single {

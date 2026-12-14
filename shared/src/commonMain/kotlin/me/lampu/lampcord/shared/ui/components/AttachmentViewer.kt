@@ -14,8 +14,10 @@ import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Icon
+import me.lampu.lampcord.shared.ui.icons.Icon
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -113,6 +115,7 @@ fun AttachmentViewer(
                         showControls = !isGifv,
                         showSeekBar = !isGifv,
                         autoPlay = !isGifv || !reduceMotion,
+                        muted = isGifv,
                         title = (item as? Attachment)?.filename,
                         subtitle = (item as? Attachment)?.content_type,
                         onFullscreenClick = if (isGifv) null else onDismiss,
@@ -172,23 +175,42 @@ fun AttachmentViewer(
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         val scope = rememberCoroutineScope()
-                        ViewerRoundButton(onClick = {
-                            scope.launch {
-                                val url = item.url ?: item.proxy_url ?: ""
-                                val filename = (item as? Attachment)?.filename ?: "image.png"
-                                val ok = downloadToDownloads(url, filename)
-                                if (ok) showToast("Saved to Downloads") else showToast("Download failed")
-                            }
-                        }) {
-                            Icon(Icons.Filled.Download, "Download", tint = Color.White, modifier = Modifier.size(20.dp))
+                        FilledTonalIconButton(
+                            onClick = {
+                                scope.launch {
+                                    val url = item.url ?: item.proxy_url ?: ""
+                                    val filename = (item as? Attachment)?.filename ?: "image.png"
+                                    val ok = downloadToDownloads(url, filename)
+                                    if (ok) showToast("Saved to Downloads") else showToast("Download failed")
+                                }
+                            },
+                            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = Color.White.copy(alpha = 0.14f),
+                                contentColor = Color.White
+                            ),
+                            modifier = Modifier.size(44.dp)
+                        ) {
+                            Icon(Icons.Filled.Download(), "Download", modifier = Modifier.size(20.dp))
                         }
-                        ViewerRoundButton(onClick = {
-                            setClipboardText(item.url ?: item.proxy_url ?: "")
-                        }) {
-                            Icon(Icons.Filled.ContentCopy, "Copy URL", tint = Color.White, modifier = Modifier.size(20.dp))
+                        FilledTonalIconButton(
+                            onClick = { setClipboardText(item.url ?: item.proxy_url ?: "") },
+                            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = Color.White.copy(alpha = 0.14f),
+                                contentColor = Color.White
+                            ),
+                            modifier = Modifier.size(44.dp)
+                        ) {
+                            Icon(Icons.Filled.ContentCopy(), "Copy URL", modifier = Modifier.size(20.dp))
                         }
-                        ViewerRoundButton(onClick = onDismiss) {
-                            Icon(Icons.Filled.Close, "Close", tint = Color.White, modifier = Modifier.size(20.dp))
+                        FilledTonalIconButton(
+                            onClick = onDismiss,
+                            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = Color.White.copy(alpha = 0.14f),
+                                contentColor = Color.White
+                            ),
+                            modifier = Modifier.size(44.dp)
+                        ) {
+                            Icon(Icons.Filled.Close(), "Close", modifier = Modifier.size(20.dp))
                         }
                     }
                 }
@@ -203,7 +225,7 @@ fun AttachmentViewer(
                 modifier = Modifier.align(Alignment.CenterStart).padding(start = 16.dp)
             ) {
                 ViewerRoundButton(onClick = { if (index > 0) onIndexChange(index - 1) }, enabled = index > 0) {
-                    Icon(Icons.Filled.ChevronLeft, "Previous", tint = Color.White, modifier = Modifier.size(28.dp))
+                    Icon(Icons.Filled.ChevronLeft(), "Previous", tint = Color.White, modifier = Modifier.size(28.dp))
                 }
             }
             AnimatedVisibility(
@@ -216,7 +238,7 @@ fun AttachmentViewer(
                     onClick = { if (index < items.lastIndex) onIndexChange(index + 1) },
                     enabled = index < items.lastIndex
                 ) {
-                    Icon(Icons.Filled.ChevronRight, "Next", tint = Color.White, modifier = Modifier.size(28.dp))
+                    Icon(Icons.Filled.ChevronRight(), "Next", tint = Color.White, modifier = Modifier.size(28.dp))
                 }
             }
         }

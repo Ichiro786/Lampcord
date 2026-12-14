@@ -13,6 +13,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
 import me.lampu.lampcord.shared.api.httpClientEngine
+import me.lampu.lampcord.shared.settings.Settings
 import me.lampu.lampcord.shared.utils.getCurrentTimeMillis
 
 // This fork checks its own releases, so the app only offers builds published from Ichiro786/Lampcord.
@@ -30,7 +31,11 @@ sealed interface UpdateState {
         val version: String,
         val changelog: String,
     ) : UpdateState
-    data class Downloading(val version: String, val progress: Int) : UpdateState
+    data class Downloading(
+        val version: String,
+        val release: GitHubRelease? = null,
+        val progress: Float? = null,
+    ) : UpdateState
     data class ReadyToInstall(
         val release: GitHubRelease,
         val version: String,
@@ -49,6 +54,9 @@ class UpdateManager(
 ) {
     private val mutex = Mutex()
     private val mutableState = MutableStateFlow<UpdateState>(UpdateState.Idle)
+    private val mutableReleases = MutableStateFlow<List<GitHubRelease>>(emptyList())
+    private val mutableDownloadProgress = MutableStateFlow<Float?>(null)
+    private val cancelRequested = MutableStateFlow(false)
 
     private val downloadClientDelegate = lazy {
         HttpClient(httpClientEngine()) {
@@ -64,23 +72,44 @@ class UpdateManager(
     private val downloadClient: HttpClient by downloadClientDelegate
 
     val state: StateFlow<UpdateState> = mutableState.asStateFlow()
+    val releases: StateFlow<List<GitHubRelease>> = mutableReleases.asStateFlow()
+    val downloadProgress: StateFlow<Float?> = mutableDownloadProgress.asStateFlow()
 
     suspend fun check(channel: UpdateChannel, force: Boolean = false): UpdateState = mutex.withLock {
         val target = target ?: return@withLock UpdateState.UpToDate(now()).also { mutableState.value = it }
+        // A download that is running or already finished is visible to the user. Re-entering
+        // the settings screen must not replace it just because it is not an UpToDate state.
+        if (mutableState.value is UpdateState.Downloading ||
+            mutableState.value is UpdateState.ReadyToInstall
+        ) return@withLock mutableState.value
         val lastCheck = (mutableState.value as? UpdateState.UpToDate)?.checkedAt
         if (!force && lastCheck != null && now() - lastCheck < CHECK_INTERVAL_MILLIS) {
             return@withLock mutableState.value
         }
 
         mutableState.value = UpdateState.Checking
-        val release = runCatching { fetchRelease(channel) }.getOrNull()
+        val feed = runCatching { fetchReleaseFeed() }.getOrNull()
+        val releases = feed.orEmpty()
+            .filter { !it.draft }
+            .filterNot { it.isNumericNightly }
+            .sortedByDescending { SemanticVersion.parse(it.version) ?: SemanticVersion(0, 0, 0, emptyList()) }
+        mutableReleases.value = when (channel) {
+            UpdateChannel.STABLE -> releases.filterNot { it.prerelease || it.isRollingNightly }
+            UpdateChannel.NIGHTLY -> releases.filter { it.prerelease || it.isRollingNightly }
+        }
+        val release = when (channel) {
+            UpdateChannel.STABLE ->
+                releases.firstOrNull { !it.prerelease && !it.isRollingNightly && SemanticVersion.parse(it.version) != null }
+                    ?: runCatching { fetchLatestStable() }.getOrNull()?.takeIf { !it.isNumericNightly }
+
+            UpdateChannel.NIGHTLY ->
+                runCatching { fetchReleaseByTag("nightly") }.getOrNull()?.takeIf { !it.draft }
+                    ?: releases.firstOrNull { it.isRollingNightly }
+        }
         if (release == null) {
             return@withLock fail("Could not reach the release feed", null)
         }
-        val matchesChannel = if (channel.isPrerelease) release.prerelease else !release.prerelease
-        if (!matchesChannel) {
-            return@withLock UpdateState.UpToDate(now()).also { mutableState.value = it }
-        }
+        Settings.shared.lastUpdateCheckTimestamp = now()
 
         val asset = release.bestAsset(target)
         if (asset == null) {
@@ -88,7 +117,23 @@ class UpdateManager(
         }
 
         val offered = release.offeredVersion(asset, target)
-        if (!SemanticVersion.isNewer(offered, currentVersion())) {
+        val current = currentVersion()
+        val isNewer = if (release.isRollingNightly) {
+            // The nightly tag is reused, so its asset digest identifies each build.
+            val targetCommit = release.targetCommitish
+                ?: Regex("""built from \[([0-9a-f]{40})\]""").find(release.body.orEmpty())?.groupValues?.get(1)
+            val result = checkNightly(
+                currentVersion = current,
+                targetCommit = targetCommit,
+                assetDigest = asset.digest,
+                installedDigest = Settings.shared.installedNightlyDigest,
+            )
+            Settings.shared.installedNightlyDigest = result.installedDigest
+            result.available
+        } else {
+            SemanticVersion.isNewer(offered, current)
+        }
+        if (!isNewer) {
             return@withLock UpdateState.UpToDate(now()).also { mutableState.value = it }
         }
 
@@ -112,10 +157,21 @@ class UpdateManager(
         }
 
         return@withLock try {
-            mutableState.value = UpdateState.Downloading(release.version, 0)
-            val channel = downloadClient.get(asset.downloadUrl) {
+            cancelRequested.value = false
+            mutableDownloadProgress.value = null
+            mutableState.value = UpdateState.Downloading(release.version, release, null)
+            val response = downloadClient.get(asset.downloadUrl) {
                 header("User-Agent", "Lampcord/${currentVersion()}")
-            }.bodyAsChannel()
+            }
+            val channel = response.bodyAsChannel()
+            val contentLength = response.headers["Content-Length"]?.toLongOrNull()?.takeIf { it > 0 }
+                ?: response.headers["content-length"]?.toLongOrNull()?.takeIf { it > 0 }
+                ?: -1L
+            val total = asset.size.takeIf { it > 0 } ?: contentLength
+            if (total > 0) {
+                mutableDownloadProgress.value = 0f
+                mutableState.value = UpdateState.Downloading(release.version, release, 0f)
+            }
 
             when (
                 val outcome = storeDownload(
@@ -124,12 +180,31 @@ class UpdateManager(
                     expectedSize = asset.size,
                     advertisedDigest = asset.digest,
                     source = channel,
+                    onProgress = { written ->
+                        if (total > 0) {
+                            val progress = (written.toDouble() / total.toDouble()).toFloat().coerceIn(0f, 1f)
+                            mutableDownloadProgress.value = progress
+                            mutableState.value = UpdateState.Downloading(release.version, release, progress)
+                        } else {
+                            mutableDownloadProgress.value = null
+                            mutableState.value = UpdateState.Downloading(release.version, release, null)
+                        }
+                    },
+                    shouldCancel = { cancelRequested.value },
                 )
             ) {
-                is StoreOutcome.Stored ->
+                is StoreOutcome.Stored -> {
+                    mutableDownloadProgress.value = 1f
                     UpdateState.ReadyToInstall(release, available.version, outcome.path).also {
                         mutableState.value = it
                     }
+                }
+
+                StoreOutcome.Cancelled -> {
+                    mutableDownloadProgress.value = null
+                    cancelRequested.value = false
+                    available.also { mutableState.value = it }
+                }
 
                 StoreOutcome.SizeMismatch -> fail("The download did not match the advertised size", release)
                 StoreOutcome.DigestMismatch -> fail("The download failed its checksum", release)
@@ -140,7 +215,13 @@ class UpdateManager(
         }
     }
 
+    fun cancelDownload() {
+        cancelRequested.value = true
+    }
+
     fun reset() {
+        cancelRequested.value = false
+        mutableDownloadProgress.value = null
         mutableState.value = UpdateState.Idle
     }
 
@@ -150,22 +231,18 @@ class UpdateManager(
         }
     }
 
-    private suspend fun fetchRelease(channel: UpdateChannel): GitHubRelease? =
-        when (channel) {
-            UpdateChannel.STABLE -> fetchLatestStable()
-            UpdateChannel.NIGHTLY -> fetchLatestNightly()
-        }
+    private suspend fun fetchReleaseFeed(): List<GitHubRelease> =
+        json.decodeFromString<List<GitHubRelease>>(get("$API_BASE/releases?per_page=30"))
 
     private suspend fun fetchLatestStable(): GitHubRelease? {
         val release = json.decodeFromString<GitHubRelease>(get("$API_BASE/releases/latest"))
         return release.takeIf { !it.draft }
     }
 
-    private suspend fun fetchLatestNightly(): GitHubRelease? {
-        val target = target ?: return null
-        val releases = json.decodeFromString<List<GitHubRelease>>(get("$API_BASE/releases?per_page=100"))
-        return releases.latestNightlyFor(target)
-    }
+    private suspend fun fetchReleaseByTag(tag: String): GitHubRelease? =
+        runCatching {
+            json.decodeFromString<GitHubRelease>(get("$API_BASE/releases/tags/$tag"))
+        }.getOrNull()?.takeIf { !it.draft }
 
     private suspend fun get(url: String): String =
         client.get(url) {
@@ -175,5 +252,8 @@ class UpdateManager(
         }.bodyAsText()
 
     private fun fail(reason: String, release: GitHubRelease?): UpdateState =
-        UpdateState.Failed(reason, release).also { mutableState.value = it }
+        UpdateState.Failed(reason, release).also {
+            mutableDownloadProgress.value = null
+            mutableState.value = it
+        }
 }

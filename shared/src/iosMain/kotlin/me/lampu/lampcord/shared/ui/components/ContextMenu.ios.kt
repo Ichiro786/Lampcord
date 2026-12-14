@@ -1,18 +1,20 @@
 package me.lampu.lampcord.shared.ui.components
 
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.input.pointer.*
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.withTimeoutOrNull
-import me.lampu.lampcord.shared.ui.kit.handCursor
 
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 actual fun ContextMenu(
     items: List<ContextMenuItem>,
@@ -25,82 +27,74 @@ actual fun ContextMenu(
     openRequest: Int,
     content: @Composable () -> Unit
 ) {
-    var expanded by remember { mutableStateOf(false) }
-    var offset by remember { mutableStateOf(DpOffset.Zero) }
-    val density = LocalDensity.current
+    var showSheet by remember { mutableStateOf(false) }
+    val haptic = LocalHapticFeedback.current
 
     LaunchedEffect(openRequest) {
-        if (openRequest > 0) expanded = true
+        if (openRequest > 0) showSheet = true
     }
 
     Box(
-        modifier = modifier
-            .pointerInput(items, enabled) {
-                if (!enabled) return@pointerInput
-                awaitPointerEventScope {
-                    while (true) {
-                        val event = awaitPointerEvent(PointerEventPass.Initial)
-                        val down = event.changes.find { it.changedToDown() }
-                        
-                        if (down != null) {
-                            if (event.buttons.isSecondaryPressed) {
-                                offset = with(density) { DpOffset(down.position.x.toDp(), down.position.y.toDp()) }
-                                expanded = true
-                                event.changes.forEach { it.consume() }
-                            } else if (down.type != PointerType.Mouse) {
-                                val longPressed = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
-                                    while (true) {
-                                        val nextEvent = awaitPointerEvent(PointerEventPass.Initial)
-                                        val change = nextEvent.changes.firstOrNull { it.id == down.id }
-                                        if (change == null || !change.pressed) return@withTimeoutOrNull false
-                                        if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop) {
-                                            return@withTimeoutOrNull false
-                                        }
-                                    }
-                                    false
-                                } ?: true
+        modifier = modifier.pointerInput(items, enabled, respectChildGestures) {
+            if (!enabled) return@pointerInput
+            awaitPointerEventScope {
+                while (true) {
+                    val pass = if (respectChildGestures) PointerEventPass.Final else PointerEventPass.Initial
+                    val down = awaitFirstDown(pass = pass, requireUnconsumed = false)
+                    if (respectChildGestures && down.isConsumed) continue
 
-                                if (!longPressed) continue
+                    val longPressTriggered = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                        while (true) {
+                            val event = awaitPointerEvent(pass)
+                            val change = event.changes.firstOrNull { it.id == down.id }
+                            if (change == null || !change.pressed || respectChildGestures && change.isConsumed) {
+                                return@withTimeoutOrNull false
+                            }
+                            if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop) {
+                                return@withTimeoutOrNull false
+                            }
+                        }
+                    } == null
 
-                                offset = with(density) { DpOffset(down.position.x.toDp(), down.position.y.toDp()) }
-                                expanded = true
-                                down.consume()
+                    if (longPressTriggered) {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        showSheet = true
+
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            val change = event.changes.firstOrNull { it.id == down.id }
+                            if (change != null) {
+                                change.consume()
+                                if (!change.pressed) break
+                            } else {
+                                break
                             }
                         }
                     }
                 }
             }
-            .clip(shape)
+        }
     ) {
         content()
-        DropdownMenu(
-            expanded = expanded,
-            onDismissRequest = { expanded = false },
-            offset = offset
+    }
+
+    if (showSheet) {
+        DiscordBottomSheet(
+            onDismissRequest = { showSheet = false },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            dragHandle = null
         ) {
-            items.forEach { item ->
-                DropdownMenuItem(
-                    modifier = Modifier.handCursor(),
-                    text = { 
-                        Text(
-                            text = item.label,
-                            color = item.color ?: MaterialTheme.colorScheme.onSurface
-                        ) 
-                    },
-                    onClick = {
-                        item.onClick()
-                        expanded = false
-                    },
-                    leadingIcon = item.icon?.let { { 
-                        Icon(
-                            imageVector = it,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                            tint = item.color ?: MaterialTheme.colorScheme.onSurfaceVariant
-                        ) 
-                    } }
-                )
-            }
+            ContextMenuSheetContent(
+                items = items,
+                header = header,
+                reactions = reactions,
+                onDismiss = { showSheet = false },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .navigationBarsPadding()
+                    .padding(bottom = 32.dp)
+            )
         }
     }
 }

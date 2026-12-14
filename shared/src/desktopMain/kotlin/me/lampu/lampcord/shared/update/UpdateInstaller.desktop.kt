@@ -16,7 +16,7 @@ actual fun installUpdate(
     return when (target) {
         UpdateTarget.LINUX -> installLinux(source, version)
         UpdateTarget.WINDOWS -> installWindows(source)
-        UpdateTarget.MACOS -> InstallResult.Unsupported(
+        UpdateTarget.MACOS_ARM64, UpdateTarget.MACOS_X64 -> InstallResult.Unsupported(
             "macOS builds ship as a disk image, so replace the app bundle and relaunch"
         )
         UpdateTarget.ANDROID -> InstallResult.Unsupported("Android installs through the package installer")
@@ -86,3 +86,5 @@ private fun installLinux(source: File, version: String): InstallResult = runCatc
 }.getOrElse { InstallResult.Failed(it.message ?: "The update could not be staged") }
 
 internal fun shellQuote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
+
+actual suspend fun selectUpdateInstallMethod(method: String): String = "UNSUPPORTED"

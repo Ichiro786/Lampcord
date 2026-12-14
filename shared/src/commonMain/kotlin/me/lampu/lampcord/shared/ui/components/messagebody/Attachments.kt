@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
+import me.lampu.lampcord.shared.ui.icons.Icon
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -20,6 +21,7 @@ import me.lampu.lampcord.shared.model.*
 import me.lampu.lampcord.shared.ui.components.AsyncImage
 import me.lampu.lampcord.shared.ui.components.AudioPlayer
 import me.lampu.lampcord.shared.ui.components.VideoPlayer
+import me.lampu.lampcord.shared.ui.components.rememberWindowVisibility
 import me.lampu.lampcord.shared.ui.icons.Icons
 import me.lampu.lampcord.shared.utils.downloadToDownloads
 import me.lampu.lampcord.shared.utils.getPlatformName
@@ -84,23 +86,52 @@ fun AttachmentImage(
         val maxHeight = 300.dp
         val finalWidth = (media.width?.dp ?: maxWidth).coerceAtMost(maxWidth)
         val finalHeight = (media.height?.dp ?: maxHeight).coerceAtMost(maxHeight)
+        val playerModifier = modifier
+            .sizeIn(maxWidth = finalWidth, maxHeight = finalHeight)
+            .aspectRatio(media.aspectRatio ?: (16f / 9f))
+            .clip(RoundedCornerShape(8.dp))
 
-        VideoPlayer(
-            url = url,
-            loop = isGifv,
-
-            showControls = !isGifv,
-            showSeekBar = !isGifv,
-            title = title ?: (media as? Attachment)?.filename,
-            subtitle = subtitle ?: (media as? Attachment)?.content_type,
-            compact = true,
-            autoPlay = !isGifv || !reduceMotion,
-            onFullscreenClick = inlineFullscreenClick,
-            modifier = modifier
-                .sizeIn(maxWidth = finalWidth, maxHeight = finalHeight)
-                .aspectRatio(media.aspectRatio ?: (16f / 9f))
-                .clip(RoundedCornerShape(8.dp))
-        )
+        if (isGifv) {
+            val visibility = rememberWindowVisibility()
+            Box(modifier = playerModifier.then(visibility.modifier)) {
+                if (visibility.isVisible) {
+                    VideoPlayer(
+                        url = url,
+                        loop = true,
+                        showControls = false,
+                        showSeekBar = false,
+                        title = title ?: (media as? Attachment)?.filename,
+                        subtitle = subtitle ?: (media as? Attachment)?.content_type,
+                        compact = true,
+                        autoPlay = !reduceMotion,
+                        muted = true,
+                        onFullscreenClick = inlineFullscreenClick,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    AsyncImage(
+                        model = displayUrl,
+                        contentDescription = null,
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop,
+                        placeholderHash = media.placeholder
+                    )
+                }
+            }
+        } else {
+            VideoPlayer(
+                url = url,
+                loop = false,
+                showControls = true,
+                showSeekBar = true,
+                title = title ?: (media as? Attachment)?.filename,
+                subtitle = subtitle ?: (media as? Attachment)?.content_type,
+                compact = true,
+                autoPlay = true,
+                onFullscreenClick = inlineFullscreenClick,
+                modifier = playerModifier
+            )
+        }
     } else if (isMosaic) {
         Box(modifier = modifier.fillMaxSize().then(clickModifier), contentAlignment = Alignment.Center) {
             AsyncImage(
@@ -118,7 +149,7 @@ fun AttachmentImage(
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            imageVector = Icons.Filled.PlayArrow,
+                            imageVector = Icons.Filled.PlayArrow(),
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onPrimaryContainer,
                             modifier = Modifier.size(24.dp)
@@ -158,7 +189,7 @@ fun AttachmentImage(
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            imageVector = Icons.Filled.PlayArrow,
+                            imageVector = Icons.Filled.PlayArrow(),
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onPrimaryContainer,
                             modifier = Modifier.size(24.dp)
@@ -249,7 +280,7 @@ fun FileAttachmentView(attachment: Attachment) {
         Column(modifier = Modifier.padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
-                    imageVector = if (isAudio) Icons.Filled.MusicNote2 else Icons.Filled.Description,
+                    imageVector = if (isAudio) Icons.Filled.MusicNote2() else Icons.Filled.Description(),
                     contentDescription = null,
                     modifier = Modifier.size(32.dp),
                     tint = MaterialTheme.colorScheme.primary,
@@ -268,7 +299,7 @@ fun FileAttachmentView(attachment: Attachment) {
                     }
                 }) {
                     Icon(
-                        imageVector = Icons.Filled.Download,
+                        imageVector = Icons.Filled.Download(),
                         contentDescription = "Download file",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )

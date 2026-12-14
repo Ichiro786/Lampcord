@@ -9,12 +9,16 @@ import org.jetbrains.compose.resources.stringResource
 
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
+import me.lampu.lampcord.shared.ui.icons.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -38,6 +42,7 @@ import me.lampu.lampcord.shared.settings.Settings
 import me.lampu.lampcord.shared.state.*
 import me.lampu.lampcord.shared.ui.components.AsyncImage
 import me.lampu.lampcord.shared.ui.components.DiscordMarkdownText
+import me.lampu.lampcord.shared.ui.components.rememberActivitiesWithButtonUrls
 import me.lampu.lampcord.shared.ui.components.UserActivity
 import me.lampu.lampcord.shared.ui.components.settings.Material3SettingsGroup
 import me.lampu.lampcord.shared.ui.components.settings.Material3SettingsItem
@@ -71,9 +76,12 @@ fun ProfileSections(
     showMemberSince: Boolean = false,
     showMutualsInConnections: Boolean = true,
     onOpenFriends: (() -> Unit)? = null,
+    onExpand: (() -> Unit)? = null,
+    showActivity: Boolean = true,
     guildStore: GuildStore = koinInject(),
     presenceStore: PresenceStore = koinInject(),
-    userStore: UserStore = koinInject()
+    userStore: UserStore = koinInject(),
+    profileStore: ProfileStore = koinInject()
 ) {
     val user = profile.user
     val userMeta = profile.user_profile
@@ -83,8 +91,47 @@ fun ProfileSections(
     val currentUser by userStore.currentUser.collectAsState()
     val uriHandler = LocalUriHandler.current
 
-    val profileTextColor = theme.customTextColor ?: MaterialTheme.colorScheme.onSurface
-    val profileSecondaryTextColor = theme.customTextColor ?: MaterialTheme.colorScheme.onSurfaceVariant
+    val profileTextColor = theme.customTextColor ?: theme.contentColor
+    val profileSecondaryTextColor = theme.customTextColor ?: theme.secondaryTextColor
+
+    val bio = (guildMeta?.bio?.takeIf { it.isNotBlank() }
+        ?: userMeta?.bio?.takeIf { it.isNotBlank() }
+        ?: user.bio?.takeIf { it.isNotBlank() })?.let { Profile3y3.strip(it) }
+
+    val presences by presenceStore.presences.collectAsState()
+    val presence = profile.guild_member?.presence ?: profile.presence ?: presences[user.id]
+    val activities = rememberActivitiesWithButtonUrls(
+        activities = (profile.activities.ifEmpty { presence?.activities ?: emptyList() })
+            .filter { it.type != 4 },
+        userId = user.id
+    )
+
+    val roles = profile.guild_member?.roles
+    val me = currentUser
+    val myMember = remember(isExpanded, guild?.id, me?.id) {
+        if (isExpanded) guild?.let { g -> me?.id?.let { userStore.getMember(g.id, it) } } else null
+    }
+    val manageRolesGuild = guild?.takeIf { g ->
+        isExpanded && profile.guild_member != null && me != null && profile.user.id != me.id &&
+            PermissionHelper.hasPermission(
+                myMember ?: Member(user = me),
+                g,
+                null,
+                Permission.MANAGE_ROLES,
+                me.id
+            )
+    }
+    val canManageRoles = manageRolesGuild != null
+    val isOwnProfile = user.id == me?.id
+    val mutualFriendsCount = profile.mutual_friends_count ?: profile.mutual_friends?.size ?: 0
+    val hasMutuals = !isOwnProfile && (mutualFriendsCount > 0 || !profile.mutual_guilds.isNullOrEmpty())
+    val hasAnySection = !bio.isNullOrBlank() ||
+        (isExpanded || showMemberSince) ||
+        activities.isNotEmpty() ||
+        (isExpanded && !roles.isNullOrEmpty() && guild != null) ||
+        canManageRoles ||
+        (isExpanded && (profile.connected_accounts.isNotEmpty() || hasMutuals)) ||
+        (isExpanded && onOpenFriends != null)
 
     var showMutualFriends by remember { mutableStateOf(false) }
     var showMutualServers by remember { mutableStateOf(false) }
@@ -107,11 +154,10 @@ fun ProfileSections(
         )
     }
 
-    Column(modifier = Modifier.padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        val bio = (guildMeta?.bio?.takeIf { it.isNotBlank() }
-            ?: userMeta?.bio?.takeIf { it.isNotBlank() }
-            ?: user.bio?.takeIf { it.isNotBlank() })?.let { Profile3y3.strip(it) }
-
+    Column(
+        modifier = if (hasAnySection) Modifier.padding(bottom = 12.dp) else Modifier,
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
         if (!bio.isNullOrBlank()) {
             Column {
                 ProfileSectionHeader("About Me", color = profileTextColor)
@@ -124,7 +170,7 @@ fun ProfileSections(
                 ProfileSectionHeader("Member Since", color = profileTextColor)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Surface(modifier = Modifier.size(16.dp), color = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f), shape = CircleShape) {
-                        Icon(Icons.Brand.Discord, null, modifier = Modifier.padding(2.dp), tint = MaterialTheme.colorScheme.primary)
+                        Icon(Icons.Brand.Discord(), null, modifier = Modifier.padding(2.dp), tint = MaterialTheme.colorScheme.primary)
                     }
                     Spacer(Modifier.width(8.dp))
                     Text(formatDate(user.id), style = MaterialTheme.typography.bodyMedium, color = profileTextColor)
@@ -146,18 +192,17 @@ fun ProfileSections(
             }
         }
 
-        val presences by presenceStore.presences.collectAsState()
-        val presence = profile.guild_member?.presence ?: profile.presence ?: presences[user.id]
-        val activities = (profile.activities.ifEmpty { presence?.activities ?: emptyList() }).filter { it.type != 4 }
-
-        if (activities.isNotEmpty()) {
+        if (showActivity && activities.isNotEmpty()) {
             Column {
                 ProfileSectionHeader("Activity", profileTextColor)
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     activities.forEach { activity ->
                         UserActivity(
                             activity = activity,
-                            compact = false
+                            compact = false,
+                            buttonColor = theme.buttonColor,
+                            buttonTextColor = theme.buttonTextColor,
+                            cardColor = theme.cardColor.copy(alpha = 0.3f)
                         )
                     }
                 }
@@ -165,7 +210,6 @@ fun ProfileSections(
         }
 
         if (isExpanded) {
-            val roles = profile.guild_member?.roles
             if (!roles.isNullOrEmpty() && guild != null) {
                 Column {
                     ProfileSectionHeader("Roles", profileTextColor)
@@ -176,47 +220,30 @@ fun ProfileSections(
                         roles.mapNotNull { id -> guild.roles.find { it.id == id } }
                             .sortedByDescending { it.position }
                             .forEach { role ->
-                                RoleBadge(role)
+                                RoleBadge(role, containerColor = theme.chipColor, contentColor = theme.chipTextColor)
                             }
                     }
                 }
             }
 
-            if (guild != null && profile.guild_member != null && profile.user.id != currentUser?.id) {
-                val me = currentUser
-                val myMember = remember(guild.id, me) {
-                    me?.id?.let { userStore.getMember(guild.id, it) }
+            if (manageRolesGuild != null) {
+                var showManageRoles by remember(profile.user.id, manageRolesGuild.id) { mutableStateOf(false) }
+                Button(
+                    onClick = { showManageRoles = true },
+                    modifier = Modifier.fillMaxWidth().height(40.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = theme.buttonColor,
+                        contentColor = theme.buttonTextColor
+                    ),
+                    shape = CircleShape,
+                    contentPadding = PaddingValues(horizontal = 12.dp)
+                ) {
+                    Text(stringResource(Res.string.manage_user), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium)
                 }
-                val canManage = me != null && PermissionHelper.hasPermission(
-                    myMember ?: Member(user = me),
-                    guild,
-                    null,
-                    Permission.MANAGE_ROLES,
-                    me.id
-                )
-                if (canManage) {
-                    var showManageRoles by remember(profile.user.id, guild.id) { mutableStateOf(false) }
-                    Button(
-                        onClick = { showManageRoles = true },
-                        modifier = Modifier.fillMaxWidth().height(40.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = theme.buttonColor,
-                            contentColor = theme.buttonTextColor
-                        ),
-                        shape = CircleShape,
-                        contentPadding = PaddingValues(horizontal = 12.dp)
-                    ) {
-                        Text(stringResource(Res.string.manage_user), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium)
-                    }
-                    if (showManageRoles) {
-                        ManageRolesSheet(profile = profile, guild = guild, onDismiss = { showManageRoles = false })
-                    }
+                if (showManageRoles) {
+                    ManageRolesSheet(profile = profile, guild = manageRolesGuild, onDismiss = { showManageRoles = false })
                 }
             }
-
-            val isOwnProfile = user.id == currentUser?.id
-            val mutualFriendsCount = profile.mutual_friends_count ?: profile.mutual_friends?.size ?: 0
-            val hasMutuals = !isOwnProfile && (mutualFriendsCount > 0 || !profile.mutual_guilds.isNullOrEmpty())
 
             if (profile.connected_accounts.isNotEmpty() || hasMutuals) {
                 Column {
@@ -227,12 +254,15 @@ fun ProfileSections(
                             if (showMutualsInConnections && !isOwnProfile && mutualFriendsCount > 0) {
                                 add(
                                     Material3SettingsItem(
-                                        icon = Icons.Rounded.Person,
+                                        icon = { Icons.Rounded.Person() },
                                         iconTint = profileTextColor,
-                                        containerColor = theme.cardColor.copy(alpha = 0.3f),
+                                        containerColor = theme.primaryAccent.copy(alpha = 0.14f),
                                         title = { Text(stringResource(Res.string.mutual_friends), color = profileTextColor) },
                                         description = { Text("$mutualFriendsCount Mutual Friends", color = profileSecondaryTextColor) },
-                                        onClick = { showMutualFriends = true }
+                                        onClick = { showMutualFriends = true },
+                                        trailingContent = {
+                                            Icon(Icons.Rounded.KeyboardArrowRight(), contentDescription = null, tint = profileSecondaryTextColor)
+                                        }
                                     )
                                 )
                             }
@@ -240,46 +270,51 @@ fun ProfileSections(
                             if (showMutualsInConnections && !isOwnProfile) profile.mutual_guilds?.takeIf { it.isNotEmpty() }?.let { guilds ->
                                 add(
                                     Material3SettingsItem(
-                                        icon = Icons.Rounded.Group,
+                                        icon = { Icons.Rounded.Group() },
                                         iconTint = profileTextColor,
-                                        containerColor = theme.cardColor.copy(alpha = 0.3f),
+                                        containerColor = theme.primaryAccent.copy(alpha = 0.14f),
                                         title = { Text(stringResource(Res.string.mutual_guilds), color = profileTextColor) },
                                         description = { Text("${guilds.size} Mutual Servers", color = profileSecondaryTextColor) },
-                                        onClick = { showMutualServers = true }
+                                        onClick = { showMutualServers = true },
+                                        trailingContent = {
+                                            Icon(Icons.Rounded.KeyboardArrowRight(), contentDescription = null, tint = profileSecondaryTextColor)
+                                        }
                                     )
                                 )
                             }
 
-                            addAll(profile.connected_accounts.map { account ->
-                                Material3SettingsItem(
-                                    icon = getConnectionIcon(account.type, account.name),
-                                    iconTint = profileTextColor,
-                                    containerColor = theme.cardColor.copy(alpha = 0.3f),
-                                    title = { Text(account.name, color = profileTextColor) },
-                                    description = if (account.type == "facebook" || account.type == "contacts") {
-                                        { Text("Mutual Friend", color = profileSecondaryTextColor) }
-                                    } else null,
-                                    trailingContent = if (account.verified) {
-                                        {
-                                            Icon(
-                                                Icons.AutoMirrored.Filled.OpenInNew,
-                                                contentDescription = "Open Link",
-                                                modifier = Modifier.size(16.dp),
-                                                tint = profileSecondaryTextColor
-                                            )
+                            profile.connected_accounts.forEach { account ->
+                                add(
+                                    Material3SettingsItem(
+                                        icon = { getConnectionIcon(account.type, account.name) },
+                                        iconTint = profileTextColor,
+                                        containerColor = theme.primaryAccent.copy(alpha = 0.14f),
+                                        title = { Text(account.name, color = profileTextColor) },
+                                        description = if (account.type == "facebook" || account.type == "contacts") {
+                                            { Text("Mutual Friend", color = profileSecondaryTextColor) }
+                                        } else null,
+                                        trailingContent = if (account.verified) {
+                                            {
+                                                Icon(
+                                                    Icons.AutoMirrored.Filled.OpenInNew(),
+                                                    contentDescription = "Open Link",
+                                                    modifier = Modifier.size(16.dp),
+                                                    tint = profileSecondaryTextColor
+                                                )
+                                            }
+                                        } else null,
+                                        onClick = {
+                                            val url = getConnectionUrl(account.type, account.name, account.id)
+                                            if (url != null) {
+                                                uriHandler.openUri(url)
+                                            } else {
+                                                setClipboardText(account.name)
+                                                showToast("Copied ${account.name} to clipboard")
+                                            }
                                         }
-                                    } else null,
-                                    onClick = {
-                                        val url = getConnectionUrl(account.type, account.name, account.id)
-                                        if (url != null) {
-                                            uriHandler.openUri(url)
-                                        } else {
-                                            setClipboardText(account.name)
-                                            showToast("Copied ${account.name} to clipboard")
-                                        }
-                                    }
+                                    )
                                 )
-                            })
+                            }
                         }
                     )
                 }
@@ -292,14 +327,14 @@ fun ProfileSections(
                         horizontalPadding = 0.dp,
                         items = listOf(
                             Material3SettingsItem(
-                                icon = Icons.Rounded.Person,
+                                icon = { Icons.Rounded.Person() },
                                 iconTint = profileTextColor,
-                                containerColor = theme.cardColor.copy(alpha = 0.3f),
+                                containerColor = theme.primaryAccent.copy(alpha = 0.14f),
                                 title = { Text(stringResource(Res.string.friends), color = profileTextColor) },
                                 onClick = openFriends,
                                 trailingContent = {
                                     Icon(
-                                        Icons.Rounded.KeyboardArrowRight,
+                                        Icons.Rounded.KeyboardArrowRight(),
                                         contentDescription = null,
                                         tint = profileSecondaryTextColor
                                     )
@@ -310,11 +345,56 @@ fun ProfileSections(
                 }
             }
         }
+
+        if (!isExpanded && !roles.isNullOrEmpty() && guild != null && getPlatformName() !in setOf("android", "ios")) {
+            val sortedRoles = roles.mapNotNull { id -> guild.roles.find { it.id == id } }.sortedByDescending { it.position }
+            if (sortedRoles.isNotEmpty()) {
+                Column {
+                    ProfileSectionHeader("Roles", profileTextColor)
+                    androidx.compose.foundation.layout.FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically
+                    ) {
+                        sortedRoles.take(3).forEach { role ->
+                            RoleBadge(role, containerColor = theme.chipColor, contentColor = theme.chipTextColor)
+                        }
+                        val remaining = sortedRoles.size - 3
+                        if (remaining > 0) {
+                            Surface(
+                                color = theme.chipColor,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { profileStore.openFullProfile() }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "+$remaining",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = theme.chipTextColor,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun RoleBadge(role: me.lampu.lampcord.shared.model.Role) {
+private fun RoleBadge(
+    role: me.lampu.lampcord.shared.model.Role,
+    containerColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    contentColor: Color = MaterialTheme.colorScheme.onSurface,
+) {
     val roleColors = remember<List<Color>?>(role) {
         val c = role.colors
         if (c?.secondary_color != null) {
@@ -345,37 +425,41 @@ private fun RoleBadge(role: me.lampu.lampcord.shared.model.Role) {
         0f
     }
 
+    val pInt = role.colors?.primary_color ?: role.color
+    val baseColor = if (pInt != 0) Color(pInt or -0x1000000) else MaterialTheme.colorScheme.primary
+    val brush = remember(roleColors, animValue) {
+        val rc = roleColors
+        if (rc != null && rc.size > 1) {
+            val animatedColors = when {
+                rc.size >= 3 -> listOf(rc[0], rc[1], rc[2], rc[0])
+                rc.size == 2 -> listOf(rc[0], rc[1], rc[0])
+                else -> rc
+            }
+            val offset = animValue * 100f
+            Brush.linearGradient(
+                colors = animatedColors,
+                start = Offset(offset - 100f, 0f),
+                end = Offset(offset, 0f),
+                tileMode = TileMode.Repeated
+            )
+        } else null
+    }
     Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        shape = RoundedCornerShape(8.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
+        color = containerColor,
+        shape = RoundedCornerShape(12.dp)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+            modifier = Modifier
+                .combinedClickable(
+                    onClick = {},
+                    onLongClick = {
+                        setClipboardText(role.id)
+                        showToast("Copied role ID")
+                    }
+                )
+                .padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            val pInt = role.colors?.primary_color ?: role.color
-            val baseColor = if (pInt != 0) Color(pInt or -0x1000000) else MaterialTheme.colorScheme.primary
-
-            val brush = remember(roleColors, animValue) {
-                val rc = roleColors
-                if (rc != null && rc.size > 1) {
-                    val animatedColors = when {
-                        rc.size >= 3 -> listOf(rc[0], rc[1], rc[2], rc[0])
-                        rc.size == 2 -> listOf(rc[0], rc[1], rc[0])
-                        else -> rc
-                    }
-
-                    val offset = animValue * 100f
-                    Brush.linearGradient(
-                        colors = animatedColors,
-                        start = Offset(offset - 100f, 0f),
-                        end = Offset(offset, 0f),
-                        tileMode = TileMode.Repeated
-                    )
-                } else null
-            }
-
             Box(
                 modifier = Modifier
                     .size(12.dp)
@@ -389,7 +473,7 @@ private fun RoleBadge(role: me.lampu.lampcord.shared.model.Role) {
             Text(
                 text = role.name,
                 style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurface,
+                color = contentColor,
                 maxLines = 1,
                 modifier = if (!Settings.shared.marqueeEnabled) Modifier else Modifier.basicMarquee(
                     iterations = if (getPlatformName() == "windows") 1 else Int.MAX_VALUE,

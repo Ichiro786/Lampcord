@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 package me.lampu.lampcord.shared.ui.components
 
 import me.lampu.lampcord.shared.generated.resources.Res
@@ -14,7 +14,13 @@ import me.lampu.lampcord.shared.generated.resources.status_online
 import org.jetbrains.compose.resources.stringResource
 
 import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,22 +29,29 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AlertDialogDefaults
 import androidx.compose.material3.Button
+import androidx.compose.material3.BottomSheetDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
+import androidx.compose.material3.DropdownMenuGroup
+import me.lampu.lampcord.shared.ui.components.rememberDiscordSheetState
+import me.lampu.lampcord.shared.ui.icons.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.MenuDefaults
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import me.lampu.lampcord.shared.settings.Settings
 import me.lampu.lampcord.shared.api.CdnUrls
@@ -48,6 +61,7 @@ import androidx.compose.material3.TooltipAnchorPosition
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -72,12 +86,22 @@ import me.lampu.lampcord.shared.state.UserStore
 import me.lampu.lampcord.shared.state.VoiceStore
 import me.lampu.lampcord.shared.ui.icons.Icons
 import me.lampu.lampcord.shared.utils.getPlatformName
+import me.lampu.lampcord.shared.voice.VoiceDevice
+import me.lampu.lampcord.shared.voice.listVoiceInputDevices
+import me.lampu.lampcord.shared.voice.listVoiceOutputDevices
 import org.koin.compose.koinInject
 import me.lampu.lampcord.shared.ui.kit.handCursor
 import me.lampu.lampcord.shared.ui.kit.clickableCursor
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun AccountPanel(
+    joinedAbove: Boolean = false,
+    floating: Boolean = false,
     userStore: UserStore = koinInject(),
     settingsStore: SettingsStore = koinInject(),
     voiceStore: VoiceStore = koinInject(),
@@ -94,6 +118,7 @@ fun AccountPanel(
     
     var panelPosition by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
     var showStatusMenu by remember { mutableStateOf(false) }
+    val isTouchPlatform = getPlatformName() == "android" || getPlatformName() == "ios"
     var showAccountPicker by remember { mutableStateOf(false) }
     var showAddAccountDialog by remember { mutableStateOf(false) }
     var showCustomStatusDialog by remember { mutableStateOf(false) }
@@ -114,21 +139,44 @@ fun AccountPanel(
         )
     }
 
+    val topCorner by animateDpAsState(
+        targetValue = if (joinedAbove) 4.dp else 16.dp,
+        animationSpec = if (Settings.shared.reduceMotion) snap() else MaterialTheme.motionScheme.fastSpatialSpec(),
+        label = "accountPanelTopCorner"
+    )
+
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .height(60.dp)
-            .handCursor()
             .onGloballyPositioned { panelPosition = it.positionInRoot() },
-        color = MaterialTheme.colorScheme.surfaceContainerHigh
+        shape = if (floating) {
+            RoundedCornerShape(32.dp)
+        } else {
+            RoundedCornerShape(
+                topStart = topCorner,
+                topEnd = topCorner,
+                bottomStart = 16.dp,
+                bottomEnd = 16.dp
+            )
+        },
+        color = if (floating) MaterialTheme.colorScheme.primaryContainer
+        else MaterialTheme.colorScheme.surfaceContainerHighest,
+        tonalElevation = if (floating) 3.dp else 0.dp,
+        shadowElevation = if (floating) 6.dp else 0.dp,
+        border = if (floating) {
+            androidx.compose.foundation.BorderStroke(
+                1.dp,
+                MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.12f)
+            )
+        } else null
     ) {
         val member = navigationStore.selectedGuild?.let { userStore.getMember(it.id, user.id) }
-        val nameplate = member?.collectibles?.nameplate ?: user.collectibles?.nameplate
+        val nameplate = if (Settings.shared.showNameplates) member?.collectibles?.nameplate ?: user.collectibles?.nameplate else null
         var isHovered by remember { mutableStateOf(false) }
-        
+
         Box(
             modifier = Modifier
-                .fillMaxSize()
+                .fillMaxWidth()
                 .pointerInput(Unit) {
                     awaitPointerEventScope {
                         while (true) {
@@ -146,208 +194,253 @@ fun AccountPanel(
                 AsyncImage(
                     model = decoUrl,
                     contentDescription = null,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.matchParentSize(),
                     contentScale = androidx.compose.ui.layout.ContentScale.Crop,
                     alpha = 0.4f,
                     allowAnimation = isHovered
                 )
             }
 
+            val status = userSettings?.status ?: "online"
+            val statusLabel = when (status) {
+                "idle" -> stringResource(Res.string.status_idle)
+                "dnd" -> stringResource(Res.string.status_dnd)
+                "invisible" -> stringResource(Res.string.status_invisible)
+                else -> stringResource(Res.string.status_online)
+            }
+
+            val muteLabel = if (isMuted) "Unmute" else stringResource(Res.string.mute)
+            val deafenLabel = if (isDeafened) "Undeafen" else stringResource(Res.string.deafen)
+            val muteIcon = if (isMuted) Icons.Filled.MicOff() else Icons.Rounded.Mic()
+            val deafenIcon = if (isDeafened) Icons.Filled.HeadsetOff() else Icons.Rounded.Headphones()
+            val inputDevices = remember {
+                listVoiceInputDevices().ifEmpty { listOf(VoiceDevice("", "System default")) }
+            }
+            val outputDevices = remember {
+                listVoiceOutputDevices().ifEmpty { listOf(VoiceDevice("", "System default")) }
+            }
+            var inputVolume by remember { mutableFloatStateOf(Settings.shared.voiceInputVolume) }
+            var outputVolume by remember { mutableFloatStateOf(Settings.shared.voiceOutputVolume) }
+            val settingsLabel = stringResource(Res.string.settings)
+
             Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clickableCursor { showStatusMenu = true }
-                    .padding(horizontal = 12.dp),
-                verticalAlignment = Alignment.CenterVertically
+                modifier = Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                val avatarUrl = member?.avatar?.let {
-                    "https://cdn.discordapp.com/guilds/${navigationStore.selectedGuild?.id}/users/${user.id}/avatars/$it.png?size=160"
-                } ?: CdnUrls.getUserAvatarUrl(user.id, user.avatar, 160)
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickableCursor { showStatusMenu = true }
+                        .padding(end = 8.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val avatarUrl = member?.avatar?.let {
+                        "https://cdn.discordapp.com/guilds/${navigationStore.selectedGuild?.id}/users/${user.id}/avatars/$it.png?size=160"
+                    } ?: CdnUrls.getUserAvatarUrl(user.id, user.avatar, 160)
 
-                Box(modifier = Modifier.size(32.dp)) {
-                    val status = userSettings?.status ?: "online"
-                    AvatarWithDecoration(
-                        avatarUrl = avatarUrl,
-                        decorationData = member?.avatar_decoration_data ?: user.avatar_decoration_data ?: member?.collectibles?.avatar_decoration ?: user.collectibles?.avatar_decoration,
-                        size = 32.dp,
-                        status = status,
-                        forceAnimate = true
-                    )
-                }
-                
-                Spacer(modifier = Modifier.width(10.dp))
-                
-                val roleData = remember(member, navigationStore.selectedGuild) {
-                    val m = member ?: return@remember null
-                    val g = navigationStore.selectedGuild ?: return@remember null
-                    val colorRole = m.getRoleColorRole(g)
-                    if (colorRole != null) {
-                        val primaryInt = colorRole.colors?.primary_color ?: colorRole.color
-                        val gradient = if (colorRole.colors?.secondary_color != null) {
-                            listOfNotNull(
-                                Color(primaryInt or 0xFF000000.toInt()),
-                                Color(colorRole.colors.secondary_color or 0xFF000000.toInt()),
-                                colorRole.colors.tertiary_color?.let { Color(it or 0xFF000000.toInt()) }
-                            )
-                        } else null
-                        val color = if (primaryInt != 0) Color(primaryInt or 0xFF000000.toInt()) else Color.Unspecified
-                        color to gradient
-                    } else null
-                }
-                val roleColor = roleData?.first ?: Color.Unspecified
-                val roleGradient = roleData?.second
-
-                Column(modifier = Modifier.weight(1f)) {
-                    UsernameView(
-                        name = member?.nick ?: user.global_name ?: user.username ?: "Unknown",
-                        style = member?.display_name_styles ?: user.display_name_styles,
-                        baseStyle = MaterialTheme.typography.labelLarge,
-                        fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
-                        color = if (roleColor != Color.Unspecified) roleColor else MaterialTheme.colorScheme.onSurface,
-                        roleGradient = roleGradient,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        marquee = true
-                    )
-                    
-                    val presences by presenceStore.presences.collectAsState()
-                    val presence = presences[user.id]
-                    val activity = presence?.activities?.firstOrNull()
-
-                    if (activity != null) {
-                        UserActivity(
-                            activity = activity,
-                            compact = true
+                    Box(modifier = Modifier.size(40.dp)) {
+                        AvatarWithDecoration(
+                            avatarUrl = avatarUrl,
+                            decorationData = if (Settings.shared.showAvatarDecorations) member?.avatar_decoration_data ?: user.avatar_decoration_data ?: member?.collectibles?.avatar_decoration ?: user.collectibles?.avatar_decoration else null,
+                            size = 40.dp,
+                            status = status,
+                            forceAnimate = true
                         )
-                    } else {
-                        Text(
-                            text = user.username ?: "",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    }
+
+                    Spacer(modifier = Modifier.width(10.dp))
+
+                    val roleData = remember(member, navigationStore.selectedGuild) {
+                        val m = member ?: return@remember null
+                        val g = navigationStore.selectedGuild ?: return@remember null
+                        val colorRole = m.getRoleColorRole(g)
+                        if (colorRole != null) {
+                            val primaryInt = colorRole.colors?.primary_color ?: colorRole.color
+                            val gradient = if (colorRole.colors?.secondary_color != null) {
+                                listOfNotNull(
+                                    Color(primaryInt or 0xFF000000.toInt()),
+                                    Color(colorRole.colors.secondary_color or 0xFF000000.toInt()),
+                                    colorRole.colors.tertiary_color?.let { Color(it or 0xFF000000.toInt()) }
+                                )
+                            } else null
+                            val color = if (primaryInt != 0) Color(primaryInt or 0xFF000000.toInt()) else Color.Unspecified
+                            color to gradient
+                        } else null
+                    }
+                    val roleColor = roleData?.first ?: Color.Unspecified
+                    val roleGradient = roleData?.second
+
+                    Column(modifier = Modifier.weight(1f)) {
+                        UsernameView(
+                            name = member?.nick ?: user.global_name ?: user.username ?: "Unknown",
+                            style = if (Settings.shared.showDisplayNameStyles) member?.display_name_styles ?: user.display_name_styles else null,
+                            baseStyle = MaterialTheme.typography.titleSmall,
+                            fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                            color = if (roleColor != Color.Unspecified) {
+                                roleColor
+                            } else if (floating) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                            roleGradient = roleGradient,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = if (!Settings.shared.marqueeEnabled) Modifier else Modifier.basicMarquee(
-                                iterations = if (getPlatformName() == "windows") 1 else Int.MAX_VALUE,
-                                initialDelayMillis = 3000,
-                                velocity = 30.dp
-                            )
+                            marquee = true
                         )
+                    
+                        val presences by presenceStore.presences.collectAsState()
+                        val presence = presences[user.id]
+                        val activity = presence?.activities?.firstOrNull()
+
+                        if (activity != null) {
+                            UserActivity(
+                                activity = activity,
+                                compact = true
+                            )
+                        } else {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = if (isHovered) user.username ?: statusLabel else statusLabel,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (floating) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.72f)
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                Icon(
+                                    Icons.Rounded.ExpandMore(),
+                                    contentDescription = null,
+                                    tint = if (floating) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.72f)
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
                     }
                 }
-                
-                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                    AccountPanelButton(
-                        if (isMuted) Icons.Filled.MicOff else Icons.Rounded.Mic,
-                        if (isMuted) "Unmute" else stringResource(Res.string.mute),
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    AccountVoiceSplitToggle(
+                        icon = muteIcon,
+                        label = muteLabel,
                         active = isMuted,
-                        onClick = voiceStore::toggleVoiceMute
+                        leading = true,
+                        onClick = voiceStore::toggleVoiceMute,
+                        deviceTitle = "Input Device",
+                        volumeTitle = "Input Volume",
+                        devices = inputDevices,
+                        selectedDevice = Settings.shared.voiceInputDevice,
+                        onSelectDevice = { Settings.shared.voiceInputDevice = it },
+                        volume = inputVolume,
+                        onVolumeChange = {
+                            inputVolume = it
+                            Settings.shared.voiceInputVolume = it
+                        },
+                        onOpenVoiceSettings = { navigationStore.navigateToSettings("VOICE_VIDEO") },
+                        extraItems = {
+                            VoiceMenuToggle("Noise Suppression", Settings.shared.noiseCancellation) { Settings.shared.noiseCancellation = it }
+                            VoiceMenuToggle("Echo Cancellation", Settings.shared.voiceEchoCancellation) { Settings.shared.voiceEchoCancellation = it }
+                            VoiceMenuToggle("Automatic Gain Control", Settings.shared.voiceAutomaticGainControl) { Settings.shared.voiceAutomaticGainControl = it }
+                        },
+                        floating = floating
                     )
-                    AccountPanelButton(
-                        if (isDeafened) Icons.Filled.HeadsetOff else Icons.Rounded.Headphones,
-                        if (isDeafened) "Undeafen" else stringResource(Res.string.deafen),
+                    AccountVoiceSplitToggle(
+                        icon = deafenIcon,
+                        label = deafenLabel,
                         active = isDeafened,
-                        onClick = voiceStore::toggleVoiceDeaf
+                        leading = false,
+                        onClick = voiceStore::toggleVoiceDeaf,
+                        deviceTitle = "Output Device",
+                        volumeTitle = "Output Volume",
+                        devices = outputDevices,
+                        selectedDevice = Settings.shared.voiceOutputDevice,
+                        onSelectDevice = { Settings.shared.voiceOutputDevice = it },
+                        volume = outputVolume,
+                        onVolumeChange = {
+                            outputVolume = it
+                            Settings.shared.voiceOutputVolume = it
+                        },
+                        onOpenVoiceSettings = { navigationStore.navigateToSettings("VOICE_VIDEO") },
+                        extraItems = {
+                            VoiceMenuToggle("Attenuate While Speaking", Settings.shared.voiceAttenuateWhileSpeakingSelf) { Settings.shared.voiceAttenuateWhileSpeakingSelf = it }
+                            VoiceMenuToggle("Attenuate While Others Speak", Settings.shared.voiceAttenuateWhileSpeakingOthers) { Settings.shared.voiceAttenuateWhileSpeakingOthers = it }
+                        },
+                        floating = floating
                     )
-                    AccountPanelButton(Icons.Rounded.Settings, stringResource(Res.string.settings)) {
-                        navigationStore.isSettingsVisible = true
-                    }
+                }
+                AccountPanelButton(Icons.Rounded.Settings(), settingsLabel, floating = floating) {
+                    navigationStore.isSettingsVisible = true
                 }
             }
 
+            fun statusMenuItem(status: String, label: String) = ContextMenuItem(
+                label = label,
+                onClick = {
+                    scope.launch { presenceStore.updateStatus(status) }
+                    showStatusMenu = false
+                },
+                group = "Status",
+                leadingContent = {
+                    StatusIndicator(status = status, size = 12.dp, borderWidth = 0.dp)
+                }
+            )
+
+            val accountMenuItems = listOf(
+                ContextMenuItem("View Profile", { Icons.Rounded.Person() }, onClick = {
+                    showStatusMenu = false
+                    profileStore.showProfile(user.id, navigationStore.selectedGuild?.id, panelPosition)
+                }, group = "Account"),
+                ContextMenuItem("Edit Custom Status", { Icons.Rounded.Edit() }, onClick = {
+                    showStatusMenu = false
+                    showCustomStatusDialog = true
+                }, group = "Account"),
+                ContextMenuItem("Switch Account", { Icons.Rounded.Groups() }, onClick = {
+                    showStatusMenu = false
+                    showAccountPicker = true
+                }, group = "Account"),
+                ContextMenuItem(stringResource(Res.string.settings), { Icons.Rounded.Settings() }, onClick = {
+                    showStatusMenu = false
+                    navigationStore.isSettingsVisible = true
+                }, group = "Account"),
+                statusMenuItem("online", stringResource(Res.string.status_online)),
+                statusMenuItem("idle", stringResource(Res.string.status_idle)),
+                statusMenuItem("dnd", stringResource(Res.string.status_dnd)),
+                statusMenuItem("invisible", stringResource(Res.string.status_invisible))
+            )
+
+            if (showStatusMenu && isTouchPlatform) {
+                DiscordBottomSheet(
+                    onDismissRequest = { showStatusMenu = false },
+                    sheetState = rememberDiscordSheetState(),
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    dragHandle = { BottomSheetDefaults.DragHandle() }
+                ) {
+                    ContextMenuSheetContent(
+                        items = accountMenuItems,
+                        header = null,
+                        reactions = null,
+                        onDismiss = { showStatusMenu = false },
+                        modifier = Modifier.padding(vertical = 8.dp)
+                    )
+                }
+            }
             DropdownMenu(
-                expanded = showStatusMenu,
+                expanded = showStatusMenu && !isTouchPlatform,
                 onDismissRequest = { showStatusMenu = false },
-                modifier = Modifier.width(220.dp)
+                shape = RoundedCornerShape(28.dp),
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                shadowElevation = 8.dp,
+                tonalElevation = 0.dp,
+                modifier = Modifier.widthIn(min = 220.dp, max = 380.dp)
             ) {
-                DropdownMenuItem(
-                    modifier = Modifier.handCursor(),
-                    text = { Text("View Profile") },
-                    onClick = {
-                        showStatusMenu = false
-                        profileStore.showProfile(user.id, navigationStore.selectedGuild?.id, panelPosition)
-                    },
-                    leadingIcon = { Icon(Icons.Rounded.Person, null) }
-                )
-                
-                DropdownMenuItem(
-                    modifier = Modifier.handCursor(),
-                    text = { Text("Edit Custom Status") },
-                    onClick = {
-                        showStatusMenu = false
-                        showCustomStatusDialog = true
-                    },
-                    leadingIcon = { Icon(Icons.Rounded.Edit, null) }
-                )
-
-                DropdownMenuItem(
-                    modifier = Modifier.handCursor(),
-                    text = { Text("Switch Account") },
-                    onClick = {
-                        showStatusMenu = false
-                        showAccountPicker = true
-                    },
-                    leadingIcon = { Icon(Icons.Rounded.Groups, null) }
-                )
-
-                DropdownMenuItem(
-                    modifier = Modifier.handCursor(),
-                    text = { Text(stringResource(Res.string.settings)) },
-                    onClick = {
-                        showStatusMenu = false
-                        navigationStore.isSettingsVisible = true
-                    },
-                    leadingIcon = { Icon(Icons.Rounded.Settings, null) }
-                )
-                
-                HorizontalDivider()
-                
-                DropdownMenuItem(
-                    modifier = Modifier.handCursor(),
-                    text = { Row(verticalAlignment = Alignment.CenterVertically) {
-                        StatusIndicator(status = "online", size = 12.dp, borderWidth = 0.dp)
-                        Spacer(Modifier.width(8.dp))
-                        Text(stringResource(Res.string.status_online))
-                    }},
-                    onClick = {
-                        scope.launch { presenceStore.updateStatus("online") }
-                        showStatusMenu = false
-                    }
-                )
-                DropdownMenuItem(
-                    modifier = Modifier.handCursor(),
-                    text = { Row(verticalAlignment = Alignment.CenterVertically) {
-                        StatusIndicator(status = "idle", size = 12.dp, borderWidth = 0.dp)
-                        Spacer(Modifier.width(8.dp))
-                        Text(stringResource(Res.string.status_idle))
-                    }},
-                    onClick = {
-                        scope.launch { presenceStore.updateStatus("idle") }
-                        showStatusMenu = false
-                    }
-                )
-                DropdownMenuItem(
-                    modifier = Modifier.handCursor(),
-                    text = { Row(verticalAlignment = Alignment.CenterVertically) {
-                        StatusIndicator(status = "dnd", size = 12.dp, borderWidth = 0.dp)
-                        Spacer(Modifier.width(8.dp))
-                        Text(stringResource(Res.string.status_dnd))
-                    }},
-                    onClick = {
-                        scope.launch { presenceStore.updateStatus("dnd") }
-                        showStatusMenu = false
-                    }
-                )
-                DropdownMenuItem(
-                    modifier = Modifier.handCursor(),
-                    text = { Row(verticalAlignment = Alignment.CenterVertically) {
-                        StatusIndicator(status = "invisible", size = 12.dp, borderWidth = 0.dp)
-                        Spacer(Modifier.width(8.dp))
-                        Text(stringResource(Res.string.status_invisible))
-                    }},
-                    onClick = {
-                        scope.launch { presenceStore.updateStatus("invisible") }
-                        showStatusMenu = false
-                    }
+                ContextMenuDropdownContent(
+                    items = accountMenuItems,
+                    header = null,
+                    reactions = null,
+                    onDismiss = { showStatusMenu = false }
                 )
             }
 
@@ -384,7 +477,7 @@ fun AccountPanel(
                         modifier = Modifier.fillMaxSize(),
                         color = MaterialTheme.colorScheme.background
                     ) {
-                        me.lampu.lampcord.shared.ui.LoginScreen(onLoginSuccess = { showAddAccountDialog = false })
+                        me.lampu.lampcord.shared.ui.LoginScreen(onBack = { showAddAccountDialog = false }, onLoginSuccess = { showAddAccountDialog = false })
                     }
                 }
             }
@@ -404,7 +497,7 @@ fun CustomStatusDialog(
         onDismissRequest = onDismiss,
         icon = {
             Icon(
-                Icons.Filled.Edit,
+                Icons.Filled.Edit(),
                 contentDescription = null,
                 modifier = Modifier.size(32.dp),
                 tint = MaterialTheme.colorScheme.primary
@@ -487,17 +580,342 @@ private fun AccountPanelButton(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     contentDescription: String,
     active: Boolean = false,
+    floating: Boolean = false,
     onClick: () -> Unit
 ) {
     Surface(
         onClick = onClick,
         shape = CircleShape,
-        color = if (active) MaterialTheme.colorScheme.errorContainer else Color.Transparent,
-        contentColor = if (active) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.size(36.dp).handCursor()
+        color = if (active) MaterialTheme.colorScheme.errorContainer
+        else if (floating) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.10f)
+        else Color.Transparent,
+        contentColor = if (active) MaterialTheme.colorScheme.onErrorContainer
+        else if (floating) MaterialTheme.colorScheme.onPrimaryContainer
+        else MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.size(40.dp).handCursor()
     ) {
         Box(contentAlignment = Alignment.Center) {
             Icon(icon, contentDescription, modifier = Modifier.size(20.dp))
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalMaterial3Api::class)
+
+@Composable
+private fun VoiceMenuToggle(label: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isHovered by interactionSource.collectIsHoveredAsState()
+    val backgroundColor = if (isHovered) MaterialTheme.colorScheme.surfaceContainerHigh else Color.Transparent
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(backgroundColor)
+            .hoverable(interactionSource)
+            .clickableCursor { onCheckedChange(!checked) }
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        Spacer(Modifier.width(12.dp))
+        ExpressiveSwitch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+@Composable
+private fun AccountVoiceSplitToggle(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    active: Boolean,
+    leading: Boolean,
+    onClick: () -> Unit,
+    deviceTitle: String,
+    volumeTitle: String,
+    devices: List<VoiceDevice>,
+    selectedDevice: String,
+    onSelectDevice: (String) -> Unit,
+    volume: Float,
+    onVolumeChange: (Float) -> Unit,
+    onOpenVoiceSettings: () -> Unit,
+    extraItems: (@Composable () -> Unit)? = null,
+    floating: Boolean = false
+) {
+    var menuOpen by remember { mutableStateOf(false) }
+    val outer = 20.dp
+    val inner by animateDpAsState(
+        targetValue = if (active) outer else 8.dp,
+        animationSpec = if (Settings.shared.reduceMotion) snap() else MaterialTheme.motionScheme.fastSpatialSpec(),
+        label = "voiceSplitCorner"
+    )
+    // Each voice toggle is an independent split button: pill on the outer
+    // edges of both segments, inner corner only where the chevron meets it.
+    val mainShape = RoundedCornerShape(topStart = outer, bottomStart = outer, topEnd = inner, bottomEnd = inner)
+    val chevronShape = RoundedCornerShape(topStart = 8.dp, bottomStart = 8.dp, topEnd = outer, bottomEnd = outer)
+    val container = if (active) MaterialTheme.colorScheme.errorContainer
+    else if (floating) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.10f)
+    else MaterialTheme.colorScheme.secondaryContainer
+    val content = if (active) MaterialTheme.colorScheme.onErrorContainer
+    else if (floating) MaterialTheme.colorScheme.onPrimaryContainer
+    else MaterialTheme.colorScheme.onSecondaryContainer
+
+    Box {
+        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            Surface(
+                onClick = onClick,
+                shape = mainShape,
+                color = container,
+                contentColor = content,
+                modifier = Modifier.size(width = 40.dp, height = 40.dp).handCursor()
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(icon, label, modifier = Modifier.size(20.dp))
+                }
+            }
+            Surface(
+                onClick = { menuOpen = true },
+                shape = chevronShape,
+                color = container,
+                contentColor = content,
+                modifier = Modifier.size(width = 20.dp, height = 40.dp).handCursor()
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        Icons.Rounded.KeyboardArrowDown(),
+                        contentDescription = "$deviceTitle options",
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+        }
+        val isTouchPlatform = getPlatformName() == "android" || getPlatformName() == "ios"
+        if (menuOpen && isTouchPlatform) {
+            DiscordBottomSheet(
+                onDismissRequest = { menuOpen = false },
+                sheetState = rememberDiscordSheetState(),
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                dragHandle = { BottomSheetDefaults.DragHandle() }
+            ) {
+                VoiceMenuSheetContent(
+                    deviceTitle = deviceTitle,
+                    volumeTitle = volumeTitle,
+                    devices = devices,
+                    selectedDevice = selectedDevice,
+                    onSelectDevice = onSelectDevice,
+                    volume = volume,
+                    onVolumeChange = onVolumeChange,
+                    onOpenVoiceSettings = onOpenVoiceSettings,
+                    onDismiss = { menuOpen = false }
+                )
+            }
+        }
+        DropdownMenu(
+            expanded = menuOpen && !isTouchPlatform,
+            onDismissRequest = { menuOpen = false },
+            shape = RoundedCornerShape(28.dp),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            tonalElevation = 0.dp,
+            modifier = Modifier.width(280.dp)
+        ) {
+            Text(
+                deviceTitle,
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+            )
+            val deviceGroupShapes = MenuDefaults.groupShape(0, 2)
+            val deviceGroupShape = RoundedCornerShape(16.dp)
+            DropdownMenuGroup(
+                shapes = deviceGroupShapes.copy(shape = deviceGroupShape, inactiveShape = deviceGroupShape),
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+            ) {
+                devices.forEachIndexed { index, device ->
+                    DropdownMenuItem(
+                        modifier = Modifier.handCursor(),
+                        shape = matchMenuGroupCorners(
+                            MenuDefaults.itemShape(index, devices.size).shape,
+                            deviceGroupShape,
+                            index,
+                            devices.size
+                        ),
+                        text = { Text(device.name, style = MaterialTheme.typography.bodyLarge) },
+                        trailingContent = if (device.id == selectedDevice) {
+                            { Icon(Icons.Filled.Check(), null, modifier = Modifier.size(18.dp)) }
+                        } else null,
+                        onClick = {
+                            onSelectDevice(device.id)
+                            menuOpen = false
+                        }
+                    )
+                }
+            }
+            Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) {
+                Text(
+                    "$volumeTitle ${(volume * 100f).toInt()}%",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Slider(
+                    value = volume,
+                    onValueChange = onVolumeChange,
+                    valueRange = 0f..1f
+                )
+                extraItems?.invoke()
+            }
+            val settingsGroupShapes = MenuDefaults.groupShape(1, 2)
+            val settingsGroupShape = RoundedCornerShape(16.dp)
+            DropdownMenuGroup(
+                shapes = settingsGroupShapes.copy(shape = settingsGroupShape, inactiveShape = settingsGroupShape),
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+            ) {
+                DropdownMenuItem(
+                    modifier = Modifier.handCursor(),
+                    shape = matchMenuGroupCorners(
+                        MenuDefaults.itemShape(0, 1).shape,
+                        settingsGroupShape,
+                        0,
+                        1
+                    ),
+                    text = { Text("Voice Settings", style = MaterialTheme.typography.bodyLarge) },
+                    leadingIcon = { Icon(Icons.Rounded.Settings(), null) },
+                    onClick = {
+                        menuOpen = false
+                        onOpenVoiceSettings()
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun VoiceMenuSheetContent(
+    deviceTitle: String,
+    volumeTitle: String,
+    devices: List<VoiceDevice>,
+    selectedDevice: String,
+    onSelectDevice: (String) -> Unit,
+    volume: Float,
+    onVolumeChange: (Float) -> Unit,
+    onOpenVoiceSettings: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    fun rowShape(index: Int, count: Int): androidx.compose.foundation.shape.RoundedCornerShape = when {
+        count <= 1 -> RoundedCornerShape(28.dp)
+        index == 0 -> RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp, bottomStart = 6.dp, bottomEnd = 6.dp)
+        index == count - 1 -> RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp, bottomStart = 28.dp, bottomEnd = 28.dp)
+        else -> RoundedCornerShape(6.dp)
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .navigationBarsPadding()
+            .padding(bottom = 16.dp)
+    ) {
+        Text(
+            deviceTitle,
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+        )
+        Column(
+            modifier = Modifier.padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            devices.forEachIndexed { index, device ->
+                Surface(
+                    onClick = {
+                        onSelectDevice(device.id)
+                        onDismiss()
+                    },
+                    shape = rowShape(index, devices.size),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = device.name,
+                            style = MaterialTheme.typography.bodyLarge,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (device.id == selectedDevice) {
+                            Icon(Icons.Filled.Check(), null, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+            }
+        }
+        Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) {
+            Text(
+                "$volumeTitle ${(volume * 100f).toInt()}%",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Slider(
+                value = volume,
+                onValueChange = onVolumeChange,
+                valueRange = 0f..1f
+            )
+        }
+        Surface(
+            onClick = {
+                onDismiss()
+                onOpenVoiceSettings()
+            },
+            shape = RoundedCornerShape(28.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Rounded.Settings(), null, modifier = Modifier.size(24.dp))
+                Spacer(Modifier.width(16.dp))
+                Text("Voice Settings", style = MaterialTheme.typography.titleMedium)
+            }
+        }
+    }
+}
+
+@Composable
+private fun AccountVoiceToggle(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    active: Boolean,
+    leading: Boolean,
+    onClick: () -> Unit
+) {
+    val outer = 20.dp
+    val inner by animateDpAsState(
+        targetValue = if (active) outer else 8.dp,
+        animationSpec = if (Settings.shared.reduceMotion) snap() else MaterialTheme.motionScheme.fastSpatialSpec(),
+        label = "voiceToggleCorner"
+    )
+    val shape = if (leading) {
+        RoundedCornerShape(topStart = outer, bottomStart = outer, topEnd = inner, bottomEnd = inner)
+    } else {
+        RoundedCornerShape(topStart = inner, bottomStart = inner, topEnd = outer, bottomEnd = outer)
+    }
+    Surface(
+        onClick = onClick,
+        shape = shape,
+        color = if (active) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = if (active) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSecondaryContainer,
+        modifier = Modifier.size(width = 44.dp, height = 40.dp).handCursor()
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(icon, label, modifier = Modifier.size(20.dp))
         }
     }
 }

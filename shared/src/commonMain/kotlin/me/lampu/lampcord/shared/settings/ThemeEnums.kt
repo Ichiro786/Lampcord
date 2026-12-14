@@ -6,6 +6,13 @@ enum class ThemeMode {
     AUTO,
 }
 
+enum class DiscordThemeVariant {
+    LIGHT,
+    ASH,
+    DARK,
+    ONYX,
+}
+
 enum class ThemePaletteStyle {
     TONAL_SPOT,
     VIBRANT,
@@ -17,11 +24,32 @@ enum class ThemePaletteStyle {
     NEUTRAL,
 }
 
+enum class IconPack {
+    MATERIAL,
+    DISCORD,
+    SOLAR,
+    SOLAR_DUOTONE,
+    SOLAR_BROKEN,
+    ICONSAX,
+    ICONSAX_BULK,
+    PLUMPY,
+    MATERIAL_TWO_TONE,
+    MD3_LEGACY,
+    MD3_ROUNDED,
+}
+
 enum class FontOption {
     SYSTEM,
-    INTER,
-    MAPLE_MONO,
+    GG_SANS,
+    GOOGLE_SANS_FLEX,
     CUSTOM,
+}
+
+enum class EmojiPack(val label: String) {
+    SYSTEM("System"),
+    TWEMOJI("Twemoji"),
+    NOTO_3D("Noto 3D"),
+    CUSTOM("Custom"),
 }
 
 enum class TapTapAction {
@@ -42,13 +70,8 @@ enum class StickerAnimation {
     NEVER,
 }
 
-enum class PanelAnimation {
-    MINIMAL,
-    EXPRESSIVE
-}
 
 enum class PanelType {
-    CENTER,
     OVERLAPPING
 }
 

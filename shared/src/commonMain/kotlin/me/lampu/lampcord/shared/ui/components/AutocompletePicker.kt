@@ -18,7 +18,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
+import me.lampu.lampcord.shared.ui.icons.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -40,6 +40,14 @@ import me.lampu.lampcord.shared.state.AutocompleteStore
 import me.lampu.lampcord.shared.ui.icons.Icons
 import org.koin.compose.koinInject
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.clickable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import me.lampu.lampcord.shared.state.CommandStore
 
 @Composable
 fun AutocompletePicker(
@@ -48,12 +56,32 @@ fun AutocompletePicker(
     selectedIndex: Int,
     isSearch: Boolean = false,
     autocompleteStore: AutocompleteStore = koinInject(),
+    commandStore: CommandStore = koinInject(),
     modifier: Modifier = Modifier,
     onItemSelected: (AutocompleteItem) -> Unit
 ) {
-    val items = if (isSearch) autocompleteStore.searchAutocompleteItems else autocompleteStore.autocompleteItems
+    val baseItems = if (isSearch) autocompleteStore.searchAutocompleteItems else autocompleteStore.autocompleteItems
+    var selectedCommandAppId by remember(type) { mutableStateOf<String?>(null) }
+    val commandApps = if (type == AutocompleteType.COMMAND) {
+        val apps = commandStore.availableApplications
+        val usedIds = commandStore.availableCommands.map { it.application_id }.toSet()
+        buildList {
+            add(null to "All")
+            add("__builtin__" to "Lampcord")
+            apps.filter { it.id in usedIds }.forEach { app -> add(app.id to (app.name ?: "App")) }
+        }.distinctBy { it.first }
+    } else emptyList()
 
-    if (items.isEmpty()) return
+
+    val items = if (type == AutocompleteType.COMMAND && selectedCommandAppId != null) {
+        baseItems.filter { item ->
+            val cmd = item.commandObj ?: return@filter false
+            if (selectedCommandAppId == "__builtin__") cmd.application_id == me.lampu.lampcord.shared.state.BUILT_IN_APPLICATION_ID
+            else cmd.application_id == selectedCommandAppId
+        }
+    } else baseItems
+
+    if (baseItems.isEmpty()) return
 
     val scrollState = rememberLazyListState()
     
@@ -67,10 +95,10 @@ fun AutocompletePicker(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(max = 320.dp),
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         tonalElevation = 6.dp,
-        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
+        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f))
     ) {
         Column {
             Row(
@@ -106,6 +134,29 @@ fun AutocompletePicker(
                 }
             }
             
+            if (type == AutocompleteType.COMMAND && commandApps.size > 1) {
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    items(commandApps, key = { it.first ?: "all" }) { (appId, label) ->
+                        val selected = selectedCommandAppId == appId
+                        Surface(
+                            onClick = { selectedCommandAppId = appId },
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh
+                        ) {
+                            Text(
+                                text = label,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.15f))
 
             LazyColumn(
@@ -119,8 +170,8 @@ fun AutocompletePicker(
                     Surface(
                         onClick = { onItemSelected(item) },
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(8.dp),
-                        color = if (isSelected) MaterialTheme.colorScheme.surfaceContainerHigh else Color.Transparent
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (isSelected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -135,8 +186,8 @@ fun AutocompletePicker(
                                     if (item.icon != null) {
                                         val imageShape = when(type) {
                                             AutocompleteType.MENTION, AutocompleteType.USER -> CircleShape
-                                            AutocompleteType.EMOJI -> androidx.compose.ui.graphics.RectangleShape
-                                            else -> RoundedCornerShape(4.dp)
+                                            AutocompleteType.EMOJI -> RoundedCornerShape(8.dp)
+                                            else -> RoundedCornerShape(8.dp)
                                         }
                                         AsyncImage(
                                             model = item.icon,
@@ -146,7 +197,7 @@ fun AutocompletePicker(
                                         )
                                     } else if (item.iconType != null) {
                                         Icon(
-                                            imageVector = item.iconType,
+                                            imageVector = item.iconType(),
                                             contentDescription = null,
                                             modifier = Modifier.size(22.dp),
                                             tint = item.color ?: MaterialTheme.colorScheme.onSurfaceVariant
@@ -188,14 +239,14 @@ fun AutocompletePicker(
                                     if (item.isBot) {
                                         Spacer(Modifier.width(6.dp))
                                         Surface(
-                                            shape = RoundedCornerShape(4.dp),
-                                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
+                                            shape = CircleShape,
+                                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
                                         ) {
                                             Text(
                                                 text = "BOT",
                                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                                 color = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                             )
                                         }
                                     }

@@ -1,5 +1,6 @@
 package me.lampu.lampcord.shared.ui.components
 
+import me.lampu.lampcord.shared.api.FriendRequestResult
 import me.lampu.lampcord.shared.generated.resources.Res
 import me.lampu.lampcord.shared.generated.resources.add_friend
 import me.lampu.lampcord.shared.generated.resources.add_friend_add_manually
@@ -30,7 +31,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
+import me.lampu.lampcord.shared.ui.icons.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -70,6 +73,11 @@ fun FriendsList(
     val tabs = listOf("Online", "All", "Pending", "Blocked")
     var showAddFriend by remember { mutableStateOf(false) }
 
+    DisposableEffect(showAddFriend) {
+        navigationStore.isAddFriendVisible = showAddFriend
+        onDispose { navigationStore.isAddFriendVisible = false }
+    }
+
     if (showAddFriend) {
         AddFriendPage(onBack = { showAddFriend = false })
         return
@@ -104,12 +112,12 @@ fun FriendsList(
                     title = { Text(stringResource(Res.string.friends)) },
                     navigationIcon = {
                         IconButton(onClick = { navigationStore.isFriendsSelected = false }) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(Res.string.back))
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack(), contentDescription = stringResource(Res.string.back))
                         }
                     },
                     actions = {
                         IconButton(onClick = { showAddFriend = true }) {
-                            Icon(Icons.Filled.PersonAdd, "Add Friend")
+                            Icon(Icons.Filled.PersonAdd(), "Add Friend")
                         }
                     },
                     windowInsets = TopAppBarDefaults.windowInsets,
@@ -161,7 +169,7 @@ fun FriendsList(
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Icon(
-                            imageVector = Icons.Filled.Person,
+                            imageVector = Icons.Filled.Person(),
                             contentDescription = null,
                             modifier = Modifier.size(64.dp),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.2f)
@@ -277,7 +285,7 @@ fun FriendItem(
                 else -> {
                     Row {
                         IconButton(onClick = { navigationStore.openDm(user.id) }) {
-                            Icon(Icons.Filled.Chat, "Message", modifier = Modifier.size(20.dp))
+                            Icon(Icons.Filled.Chat(), "Message", modifier = Modifier.size(20.dp))
                         }
                         val errorColor = MaterialTheme.colorScheme.error
 
@@ -286,13 +294,13 @@ fun FriendItem(
                             openRequest = menuRequest,
                             items = remember(user.id, errorColor) {
                                 listOf(
-                                    ContextMenuItem("Remove Friend", Icons.Filled.PersonRemove, onClick = { relationshipStore.removeFriend(user.id) }, group = "Primary"),
-                                    ContextMenuItem("Block", Icons.Filled.Block, onClick = { relationshipStore.blockUser(user.id) }, color = errorColor, group = "Destructive")
+                                    ContextMenuItem("Remove Friend", { Icons.Filled.PersonRemove() }, onClick = { relationshipStore.removeFriend(user.id) }, group = "Primary"),
+                                    ContextMenuItem("Block", { Icons.Filled.Block() }, onClick = { relationshipStore.blockUser(user.id) }, color = errorColor, group = "Destructive")
                                 )
                             }
                         ) {
                             IconButton(onClick = { menuRequest++ }) {
-                                Icon(Icons.Filled.MoreVert, "More", modifier = Modifier.size(20.dp))
+                                Icon(Icons.Filled.MoreVert(), "More", modifier = Modifier.size(20.dp))
                             }
                         }
                     }
@@ -314,7 +322,7 @@ private fun AddFriendPage(onBack: () -> Unit) {
                 title = { Text(stringResource(Res.string.add_friend)) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(Res.string.back))
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack(), contentDescription = stringResource(Res.string.back))
                     }
                 }
             )
@@ -330,6 +338,7 @@ private fun AddFriendPage(onBack: () -> Unit) {
 fun AddFriendUI(relationshipStore: RelationshipStore = koinInject()) {
     var query by remember { mutableStateOf("") }
     var statusText by remember { mutableStateOf<String?>(null) }
+    var statusIsError by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -359,8 +368,17 @@ fun AddFriendUI(relationshipStore: RelationshipStore = koinInject()) {
                     onClick = {
                         val name = query.trim()
                         if (name.isBlank()) return@Button
-                        relationshipStore.sendFriendRequest(name) { success ->
-                            statusText = if (success) "Friend request sent!" else "Couldn't find that user."
+                        relationshipStore.sendFriendRequest(name) { result ->
+                            when (result) {
+                                is FriendRequestResult.Sent -> {
+                                    statusIsError = false
+                                    statusText = "Friend request sent!"
+                                }
+                                is FriendRequestResult.Failed -> {
+                                    statusIsError = true
+                                    statusText = result.message
+                                }
+                            }
                         }
                     },
                     enabled = query.isNotBlank(),
@@ -377,7 +395,7 @@ fun AddFriendUI(relationshipStore: RelationshipStore = koinInject()) {
             Text(
                 text = it,
                 style = MaterialTheme.typography.bodyMedium,
-                color = if (it == "Friend request sent!") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                color = if (statusIsError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
             )
         }
     }

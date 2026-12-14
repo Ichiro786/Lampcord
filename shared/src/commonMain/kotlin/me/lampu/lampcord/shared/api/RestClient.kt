@@ -1,8 +1,10 @@
 package me.lampu.lampcord.shared.api
 
+import kotlinx.datetime.TimeZone
+import kotlin.random.Random
+import me.lampu.lampcord.shared.settings.Settings
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.HttpTimeout
-import io.ktor.client.plugins.HttpRequestRetry
 import io.ktor.client.plugins.logging.LogLevel
 import io.ktor.client.plugins.logging.Logging
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
@@ -42,21 +44,21 @@ class RestClient(
         httpClient.close()
     }
 
-    val unauthorizedEvents = MutableSharedFlow<Unit>()
+    val unauthorizedEvents = MutableSharedFlow<String>()
 
     init {
         httpClient.receivePipeline.intercept(HttpReceivePipeline.Before) { response ->
-            // Only a 401 from Discord's own API, on a request that actually carried our token,
-            // means the session is dead. Third-party hosts (usrbg, UserPFP, badges, Catbox) share
-            // this client and must never be able to log the user out.
-            if (response.status == HttpStatusCode.Unauthorized && token != null) {
-                val request = response.call.request
-                val isDiscordApi = request.url.host in DISCORD_API_HOSTS &&
-                    request.url.encodedPath.startsWith("/api/")
-                val sentToken = request.headers[HttpHeaders.Authorization]
-                if (isDiscordApi && sentToken != null && sentToken == token) {
-                    unauthorizedEvents.emit(Unit)
-                }
+            // Only an authenticated request to Discord's own API that was rejected means this
+            // session is dead. Third-party hosts (usrbg, UserPFP, badges, Catbox) share this
+            // client and must never log the user out, and neither may a 401 from a login/MFA or
+            // remote-auth request. Emit the rejected token so a stale request cannot log out a
+            // newer session.
+            val request = response.call.request
+            val authHeader = request.headers[HttpHeaders.Authorization]
+            val isDiscordApi = request.url.host in DISCORD_API_HOSTS && request.url.encodedPath.startsWith("/api/")
+            val isRemoteAuth = request.url.encodedPath.contains("/users/@me/remote-auth")
+            if (response.status == HttpStatusCode.Unauthorized && authHeader != null && isDiscordApi && !isRemoteAuth) {
+                unauthorizedEvents.emit(authHeader)
             }
             proceedWith(response)
         }
@@ -157,6 +159,9 @@ fun HttpRequestBuilder.loginHeaders(rest: RestClient, fingerprint: String? = nul
     header("User-Agent", userAgent)
     header("Accept-Language", "en-US,en;q=0.9")
     header("X-Super-Properties", rest.getSuperProperties())
+    header("X-Discord-Locale", "en-US")
+    header("X-Discord-Timezone", TimeZone.currentSystemDefault().id)
+    header("X-Installation-Id", installationId())
     fingerprint?.let { header("X-Fingerprint", it) }
     header("Origin", "https://discord.com")
     header("Referer", "https://discord.com/login")
@@ -164,27 +169,33 @@ fun HttpRequestBuilder.loginHeaders(rest: RestClient, fingerprint: String? = nul
 
 private val DISCORD_API_HOSTS = setOf("discord.com", "ptb.discord.com", "canary.discord.com", "discordapp.com")
 
+private var cachedInstallationId: String? = null
+
+private fun installationId(): String {
+    cachedInstallationId?.let { return it }
+    val saved = Settings.shared.installationId
+    val id = if (saved.isNotBlank()) {
+        saved
+    } else {
+        val hex = (1..32).joinToString("") { Random.nextInt(16).toString(16) }
+        val created = "${hex.substring(0, 8)}-${hex.substring(8, 12)}-${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20)}"
+        Settings.shared.installationId = created
+        created
+    }
+    cachedInstallationId = id
+    return id
+}
+
 fun createHttpClient(captcha: CaptchaCoordinator) = HttpClient(httpClientEngine()) {
     install(HttpCookies)
-    // Discord rate limits: wait out Retry-After and try again instead of failing the call.
-    // Only ever a 429 from Discord; nothing else is retried.
-    install(HttpRequestRetry) {
-        maxRetries = 3
-        retryIf { _, response ->
-            val url = response.call.request.url
-            response.status == HttpStatusCode.TooManyRequests && url.host in DISCORD_API_HOSTS &&
-                url.encodedPath.startsWith("/api/")
-        }
-        retryOnExceptionIf { _, _ -> false }
-        exponentialDelay(respectRetryAfterHeader = true)
-    }
     install(LampcordCaptchaPlugin) {
         coordinator = captcha
     }
+    install(DiscordRestPlugin)
     install(HttpTimeout) {
-        requestTimeoutMillis = 15000
+        requestTimeoutMillis = io.ktor.client.plugins.HttpTimeoutConfig.INFINITE_TIMEOUT_MS
         connectTimeoutMillis = 10000
-        socketTimeoutMillis = 15000
+        socketTimeoutMillis = 30000
     }
     install(Logging) {
         logger = SharedLogging.ktorLogger

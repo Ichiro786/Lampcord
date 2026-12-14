@@ -11,10 +11,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.Icon
+import me.lampu.lampcord.shared.ui.icons.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -33,6 +34,7 @@ import me.lampu.lampcord.shared.gateway.GatewayManager
 import me.lampu.lampcord.shared.state.FavoritesStore
 import me.lampu.lampcord.shared.state.GuildStore
 import me.lampu.lampcord.shared.state.NavigationStore
+import me.lampu.lampcord.shared.ui.components.guilds.horizontalGuildBarOverlayPadding
 import me.lampu.lampcord.shared.ui.icons.Icons
 import org.koin.compose.koinInject
 
@@ -73,7 +75,8 @@ fun FavoritesChannelList(
                 }
             }
     ) {
-        Row(
+        // The Metrolist-style top bar replaces the "Favorites" header on mobile.
+        if (!me.lampu.lampcord.shared.settings.Settings.shared.mobileTopBar) Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(48.dp)
@@ -81,7 +84,7 @@ fun FavoritesChannelList(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
-                imageVector = Icons.Rounded.Star,
+                imageVector = Icons.Rounded.Star(),
                 contentDescription = null,
                 modifier = Modifier.size(18.dp),
                 tint = MaterialTheme.colorScheme.primary
@@ -123,7 +126,7 @@ fun FavoritesChannelList(
                         .fillMaxSize()
                         .padding(top = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp),
-                    contentPadding = PaddingValues(bottom = 68.dp)
+                    contentPadding = PaddingValues(bottom = 68.dp + horizontalGuildBarOverlayPadding())
                 ) {
                     items(channels, key = { it.first.id }) { (channel, guild) ->
                         ChannelItem(

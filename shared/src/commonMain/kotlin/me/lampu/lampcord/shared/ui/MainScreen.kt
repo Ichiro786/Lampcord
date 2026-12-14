@@ -29,10 +29,34 @@ fun MainScreen(
     profileStore: ProfileStore = koinInject(),
     voiceStore: VoiceStore = koinInject(),
     userStore: UserStore = koinInject(),
-    guildStore: GuildStore = koinInject()
+    guildStore: GuildStore = koinInject(),
+    tokenStore: TokenStore = koinInject(),
+    onExitApp: () -> Unit = {}
 ) {
     val currentUser by userStore.currentUser.collectAsState()
     val guilds by guildStore.guilds.collectAsState()
+
+    var showOnboarding by remember {
+        mutableStateOf(
+            if (Settings.shared.onboardingCompleted) {
+                false
+            } else if (Settings.shared.discordToken.isNotBlank() || tokenStore.getAccounts().isNotEmpty()) {
+                // Existing user/install migration: don't show onboarding
+                Settings.shared.onboardingCompleted = true
+                false
+            } else {
+                true
+            }
+        )
+    }
+
+    if (showOnboarding) {
+        OnboardingScreen(
+            onCompleted = { showOnboarding = false }
+        )
+        return
+    }
+
     CompositionLocalProvider(
         LocalCurrentUser provides currentUser,
         LocalGuilds provides guilds
@@ -48,9 +72,22 @@ fun MainScreen(
             } else ""
         }
 
-        val hasVoice = voiceStore.activeChannel != null
-        Column(Modifier.fillMaxSize().then(if (hasVoice) Modifier.statusBarsPadding() else Modifier)) {
-            if (hasVoice) VoiceConnectionPanel(voiceStore)
+        // Desktop layouts show the call in the sidebar instead
+        val hasVoiceBar = voiceStore.activeChannel != null &&
+            !me.lampu.lampcord.shared.ui.baseplates.usesDesktopBaseplate(maxWidth)
+        Column(Modifier.fillMaxSize().then(if (hasVoiceBar) Modifier.statusBarsPadding() else Modifier)) {
+            if (hasVoiceBar) VoiceConnectionPanel(voiceStore)
+            if (navigationStore.isConnected && navigationStore.isConnecting) {
+                Column(Modifier.fillMaxWidth()) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    Text(
+                        text = loadingMessage,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                    )
+                }
+            }
             AnimatedContent(
                 modifier = Modifier.weight(1f),
                 targetState = navigationStore.isConnected to navigationStore.isConnecting,
@@ -69,10 +106,11 @@ fun MainScreen(
                             navigationStore = navigationStore,
                             profileStore = profileStore,
                             userStore = userStore,
-                            voiceStore = voiceStore
+                            voiceStore = voiceStore,
+                            onExitApp = onExitApp
                         )
                     }
-                    isConnecting || me.lampu.lampcord.shared.settings.Settings.shared.discordToken.isNotBlank() -> {
+                    isConnecting || Settings.shared.discordToken.isNotBlank() -> {
                         Box(
                             modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface),
                             contentAlignment = Alignment.Center

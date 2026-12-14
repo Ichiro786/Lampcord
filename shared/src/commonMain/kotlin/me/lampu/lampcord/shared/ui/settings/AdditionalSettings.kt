@@ -76,7 +76,7 @@ fun AdditionalSettingsContent(
                 switchSettingsItem(title = "3y3 Profile Colors", description = "Invisible bio text.", checked = settingsStore.profile3y3, onCheckedChange = { if (it) show3y3Confirmation = true else settingsStore.profile3y3 = false }),
                 switchSettingsItem(title = "UserBG Banners", description = "Custom banners database.", checked = settingsStore.userBg, onCheckedChange = { if (it) showUserBgConfirmation = true else settingsStore.userBg = false }),
                 switchSettingsItem(title = "UserPFP Icons", description = "Custom icons database.", checked = settingsStore.userPfp, onCheckedChange = { if (it) showUserPfpConfirmation = true else settingsStore.userPfp = false }),
-                Material3SettingsItem(icon = Icons.Rounded.Public, title = { Text("Set UserBG Banner") }, description = { Text("Join server.") }, onClick = { uriHandler.openUri("https://discord.gg/ECg96KZ3Fh") }),
+                Material3SettingsItem(icon = { Icons.Rounded.Public() }, title = { Text("Set UserBG Banner") }, description = { Text("Join server.") }, onClick = { uriHandler.openUri("https://discord.gg/ECg96KZ3Fh") }),
             )
         )
 
@@ -88,6 +88,18 @@ fun AdditionalSettingsContent(
                     description = "Pin channels from any server to a Favorites list at the top of the rail. Free for everyone.",
                     checked = Settings.shared.favoritesServerEnabled,
                     onCheckedChange = { Settings.shared.favoritesServerEnabled = it }
+                ),
+                switchSettingsItem(
+                    title = "Catbox uploads",
+                    description = "Upload oversized attachments to catbox.moe.",
+                    checked = Settings.shared.catboxUploadEnabled,
+                    onCheckedChange = { Settings.shared.catboxUploadEnabled = it }
+                ),
+                switchSettingsItem(
+                    title = "Litterbox uploads",
+                    description = "Upload oversized attachments to litterbox.catbox.moe as a temporary fallback.",
+                    checked = Settings.shared.litterboxUploadEnabled,
+                    onCheckedChange = { Settings.shared.litterboxUploadEnabled = it }
                 )
             )
         )
@@ -207,7 +219,7 @@ fun AdditionalSettingsContent(
             title = "Text Replacement",
             items = listOf(
                 Material3SettingsItem(
-                    icon = Icons.Rounded.TextFields,
+                    icon = { Icons.Rounded.TextFields() },
                     title = { Text("Text Replacement Rules") },
                     description = { Text("Manage automatic text substitution rules.") },
                     onClick = {

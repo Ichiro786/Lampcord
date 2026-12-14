@@ -43,6 +43,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.*
+import me.lampu.lampcord.shared.ui.icons.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -52,12 +53,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
@@ -78,6 +81,7 @@ import me.lampu.lampcord.shared.api.GuildApi
 import me.lampu.lampcord.shared.api.MessageApi
 import me.lampu.lampcord.shared.model.Emoji
 import me.lampu.lampcord.shared.model.Message
+import me.lampu.lampcord.shared.model.MessageInteraction
 import me.lampu.lampcord.shared.model.getDisplayUrl
 import me.lampu.lampcord.shared.model.previewText
 import me.lampu.lampcord.shared.state.ChannelNavigator
@@ -93,6 +97,7 @@ import me.lampu.lampcord.shared.settings.Settings
 import me.lampu.lampcord.shared.settings.TapTapAction
 import me.lampu.lampcord.shared.ui.components.ClanTagView
 import me.lampu.lampcord.shared.ui.components.ContextMenu
+import me.lampu.lampcord.shared.ui.components.ContextMenuDropdownContent
 import me.lampu.lampcord.shared.ui.components.ContextMenuItem
 import me.lampu.lampcord.shared.ui.components.DiscordMarkdownText
 import me.lampu.lampcord.shared.ui.components.EmojiPicker
@@ -106,6 +111,8 @@ import me.lampu.lampcord.shared.ui.components.UserTagView
 import me.lampu.lampcord.shared.ui.components.UsernameView
 import me.lampu.lampcord.shared.ui.components.messagebody.MessageBody
 import me.lampu.lampcord.shared.ui.components.messagebody.ReactionsView
+import me.lampu.lampcord.shared.ui.components.messagebody.ComponentInteractionHandler
+import me.lampu.lampcord.shared.ui.components.messagebody.LocalComponentInteraction
 import me.lampu.lampcord.shared.ui.icons.Icons
 import me.lampu.lampcord.shared.ui.kit.UserAvatar
 import me.lampu.lampcord.shared.utils.*
@@ -148,6 +155,8 @@ fun MessageItem(
     }
 
     var isHovered by remember { mutableStateOf(false) }
+    var isActionsHovered by remember { mutableStateOf(false) }
+    var hoverExitRequested by remember { mutableStateOf(false) }
     var isPressed by remember { mutableStateOf(false) }
     var showReactionPicker by remember { mutableStateOf(false) }
     var showDeleteDialog by remember { mutableStateOf(false) }
@@ -175,7 +184,7 @@ fun MessageItem(
     val member = message.member ?: memberState?.value
 
     LaunchedEffect(authorId, guildId) {
-        if (authorId != null && guildId != null && message.member == null) {
+        if (!me.lampu.lampcord.shared.state.RustCoreMode.enabled && authorId != null && guildId != null && message.member == null) {
             val existing = userStore.getMember(guildId, authorId)
             if (existing == null) {
                 try {
@@ -205,10 +214,11 @@ fun MessageItem(
     val canManageMessages = if (guild == null || currentMember == null) false
         else PermissionHelper.hasPermission(currentMember, guild, channel, Permission.MANAGE_MESSAGES, currentUser?.id)
 
-    val contextMenuItems = remember(message, currentUser, userSettings, priorMessage, currentMember, canAddReaction, cAuthor) {
+    val errorColor = MaterialTheme.colorScheme.error
+    val contextMenuItems = remember(message, currentUser, userSettings, priorMessage, currentMember, canAddReaction, cAuthor, errorColor) {
         if (message.isPending) {
             return@remember listOf(
-                ContextMenuItem("Delete", Icons.Default.Delete, onClick = { messageStore.deletePendingMessage(message) }, group = "Destructive")
+                ContextMenuItem("Delete", { Icons.Default.Delete() }, onClick = { messageStore.deletePendingMessage(message) }, group = "Destructive")
             )
         }
 
@@ -217,24 +227,30 @@ fun MessageItem(
 
         val items = mutableListOf<ContextMenuItem>()
 
-        if (isMe) {
-            items.add(ContextMenuItem("Edit Message", Icons.Filled.Edit, onClick = { messageStore.editingMessage = message }, group = "Primary"))
+        if (message.isEphemeral) {
+            items.add(ContextMenuItem("Dismiss", { Icons.Default.Delete() }, onClick = {
+                scope.launch { messageStore.dismissEphemeral(message) }
+            }, group = "Destructive"))
         }
 
-        items.add(ContextMenuItem("Reply", Icons.Rounded.Reply, onClick = { messageStore.replyingTo = message }, group = "Primary"))
-        items.add(ContextMenuItem("Forward", Icons.Filled.Forward, onClick = { navigationStore.forwardingMessage = message }, group = "Primary"))
+        if (isMe) {
+            items.add(ContextMenuItem("Edit Message", { Icons.Filled.Edit() }, onClick = { messageStore.editingMessage = message }, group = "Primary"))
+        }
+
+        items.add(ContextMenuItem("Reply", { Icons.Rounded.Reply() }, onClick = { messageStore.replyingTo = message }, group = "Primary"))
+        items.add(ContextMenuItem("Forward", { Icons.Filled.Forward() }, onClick = { navigationStore.forwardingMessage = message }, group = "Primary"))
 
         cAuthor?.let { a ->
-            items.add(ContextMenuItem("Profile", Icons.Filled.AccountCircle, onClick = {
+            items.add(ContextMenuItem("Profile", { Icons.Filled.AccountCircle() }, onClick = {
                 profileStore.showProfile(a.id, guildId)
             }, group = "Primary"))
         }
 
         if (canManageThreads) {
-            items.add(ContextMenuItem("Create Thread", Icons.Filled.Tag, onClick = { showCreateThreadDialog = true }, group = "Primary"))
+            items.add(ContextMenuItem("Create Thread", { Icons.Filled.Tag() }, onClick = { showCreateThreadDialog = true }, group = "Primary"))
         }
 
-        items.add(ContextMenuItem("Mark Unread", Icons.Filled.VisibilityOff, onClick = {
+        items.add(ContextMenuItem("Mark Unread", { Icons.Filled.VisibilityOff() }, onClick = {
             val targetId = priorMessage?.id ?: message.id
             scope.launch {
                 channelApi.ackMessage(message.channel_id, targetId)
@@ -243,13 +259,13 @@ fun MessageItem(
         }, group = "Secondary"))
 
         if (canManageMessages) {
-            items.add(ContextMenuItem(if (message.pinned) "Unpin Message" else "Pin Message", Icons.Filled.PushPin, onClick = {
+            items.add(ContextMenuItem(if (message.pinned) "Unpin Message" else "Pin Message", { Icons.Filled.PushPin() }, onClick = {
                 if (message.pinned) messageStore.unpinMessage(message) else messageStore.pinMessage(message)
             }, group = "Secondary"))
         }
 
-        items.add(ContextMenuItem("Copy Text", Icons.Filled.ContentCopy, onClick = { setClipboardText(message.previewText) }, group = "Content"))
-        items.add(ContextMenuItem("Copy Link", Icons.Filled.Link, onClick = {
+        items.add(ContextMenuItem("Copy Text", { Icons.Filled.ContentCopy() }, onClick = { setClipboardText(message.previewText) }, group = "Content"))
+        items.add(ContextMenuItem("Copy Link", { Icons.Filled.Link() }, onClick = {
             val guildId = message.guild_id ?: navigationStore.selectedGuild?.id ?: "@me"
             val channelId = message.channel_id
             val messageId = message.id
@@ -257,7 +273,7 @@ fun MessageItem(
         }, group = "Content"))
 
         if (message.attachments.isNotEmpty()) {
-            items.add(ContextMenuItem("Save Files", Icons.Filled.Download, onClick = {
+            items.add(ContextMenuItem("Save Files", { Icons.Filled.Download() }, onClick = {
                 scope.launch {
                     message.attachments.forEach { attachment ->
                         val url = attachment.url.ifBlank { attachment.proxy_url }
@@ -269,12 +285,12 @@ fun MessageItem(
         }
 
         if (isMe || canManageMessages) {
-            items.add(ContextMenuItem("Delete Message", Icons.Filled.Delete, color = Color.Red, onClick = { showDeleteDialog = true }, group = "Destructive"))
+            items.add(ContextMenuItem("Delete Message", { Icons.Filled.Delete() }, color = errorColor, onClick = { showDeleteDialog = true }, group = "Destructive"))
         }
 
         if (userSettings?.developer_mode == true) {
-            items.add(ContextMenuItem("Copy Message ID", Icons.Filled.Dns, onClick = { setClipboardText(message.id) }, group = "Developer"))
-            items.add(ContextMenuItem("Copy Author ID", Icons.Filled.Dns, onClick = { setClipboardText(message.author?.id ?: "") }, group = "Developer"))
+            items.add(ContextMenuItem("Copy Message ID", { Icons.Filled.Dns() }, onClick = { setClipboardText(message.id) }, group = "Developer"))
+            items.add(ContextMenuItem("Copy Author ID", { Icons.Filled.Dns() }, onClick = { setClipboardText(message.author?.id ?: "") }, group = "Developer"))
         }
 
         items
@@ -410,8 +426,13 @@ fun MessageItem(
                             while (true) {
                                 val event = awaitPointerEvent()
                                 when (event.type) {
-                                    PointerEventType.Enter -> isHovered = true
-                                    PointerEventType.Exit -> isHovered = false
+                                    PointerEventType.Enter -> {
+                                        isHovered = true
+                                        hoverExitRequested = false
+                                    }
+                                    PointerEventType.Exit -> {
+                                        hoverExitRequested = true
+                                    }
                                 }
                             }
                         }
@@ -439,7 +460,7 @@ fun MessageItem(
         val swipeProgress = (-offsetX.value / swipeThresholdPx).coerceIn(0f, 1f)
         if (swipeProgress > 0f) {
             Icon(
-                imageVector = Icons.Rounded.Reply,
+                imageVector = Icons.Rounded.Reply(),
                 contentDescription = stringResource(Res.string.message_action_reply),
                 tint = if (swipeProgress >= 1f) MaterialTheme.colorScheme.primary
                 else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -459,9 +480,9 @@ fun MessageItem(
         val messageBackground by animateColorAsState(
             targetValue = when {
                 isHighlighted -> MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)
-                isMentioned -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.4f)
+                isMentioned && (isHovered || showReactionPicker) -> MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.45f)
+                isMentioned -> MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.35f)
                 message.isDeleted -> MaterialTheme.colorScheme.error.copy(alpha = 0.15f)
-                isPressed -> MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.65f)
                 isHovered || showReactionPicker -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.12f)
                 message.sendError != null -> MaterialTheme.colorScheme.error.copy(alpha = 0.1f)
                 else -> Color.Transparent
@@ -478,7 +499,7 @@ fun MessageItem(
                 .alpha(messageAlpha)
         ) {
             if (isMentioned || message.isDeleted) {
-                val barColor = if (message.isDeleted) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                val barColor = if (message.isDeleted) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.tertiary
                 Spacer(
                     modifier = Modifier
                         .matchParentSize()
@@ -492,21 +513,21 @@ fun MessageItem(
             }
 
             val topPadding = if (useBubbles) {
-                if (isInline) 1.5.dp else 6.dp
+                if (isInline) 1.dp else 4.dp
             } else {
                 when (spacingMode) {
-                    me.lampu.lampcord.shared.settings.MessageSpacingMode.COMPACT -> 0.dp
-                    me.lampu.lampcord.shared.settings.MessageSpacingMode.DEFAULT -> if (isInline) 0.dp else 6.dp
-                    me.lampu.lampcord.shared.settings.MessageSpacingMode.SPACIOUS -> if (isInline) 2.dp else 10.dp
+                    me.lampu.lampcord.shared.settings.MessageSpacingMode.COMPACT -> if (isInline) 1.dp else 2.dp
+                    me.lampu.lampcord.shared.settings.MessageSpacingMode.DEFAULT -> if (isInline) 1.dp else 12.dp
+                    me.lampu.lampcord.shared.settings.MessageSpacingMode.SPACIOUS -> if (isInline) 2.dp else 16.dp
                 }
             }
             val bottomPadding = if (useBubbles) {
-                if (hasNextSameUser) 1.5.dp else 6.dp
+                if (hasNextSameUser) 1.dp else 4.dp
             } else {
                 when (spacingMode) {
-                    me.lampu.lampcord.shared.settings.MessageSpacingMode.COMPACT -> 0.dp
-                    me.lampu.lampcord.shared.settings.MessageSpacingMode.DEFAULT -> if (hasNextSameUser) 0.dp else 6.dp
-                    me.lampu.lampcord.shared.settings.MessageSpacingMode.SPACIOUS -> if (hasNextSameUser) 2.dp else 10.dp
+                    me.lampu.lampcord.shared.settings.MessageSpacingMode.COMPACT -> if (hasNextSameUser) 1.dp else 2.dp
+                    me.lampu.lampcord.shared.settings.MessageSpacingMode.DEFAULT -> if (hasNextSameUser) 1.dp else 8.dp
+                    me.lampu.lampcord.shared.settings.MessageSpacingMode.SPACIOUS -> if (hasNextSameUser) 2.dp else 12.dp
                 }
             }
 
@@ -515,7 +536,7 @@ fun MessageItem(
                 enabled = !isPreview,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 8.dp, end = 8.dp, top = topPadding, bottom = bottomPadding),
+                    .padding(start = 12.dp, end = 12.dp, top = topPadding, bottom = bottomPadding),
                 header = if (settingsStore.showContextMenuMessage) {
                     {
                         Column(modifier = Modifier.padding(horizontal = 4.dp)) {
@@ -535,40 +556,47 @@ fun MessageItem(
                 } else null,
                 reactions = if (canAddReaction) {
                     { onDismiss ->
+                        val commonReactions = emojiStore.frequentEmojis.take(5)
+                        val actionCount = commonReactions.size + 1
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            val commonReactions = emojiStore.frequentEmojis.take(5)
-                            commonReactions.forEach { emojiKey ->
-                                IconButton(
+                            commonReactions.forEachIndexed { index, emojiKey ->
+                                Surface(
                                     onClick = {
                                         messageStore.toggleReaction(message, emojiFromKey(emojiKey))
                                         onDismiss()
                                     },
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .background(MaterialTheme.colorScheme.surfaceContainerHighest, CircleShape)
+                                    shape = connectedReactionShape(index, actionCount),
+                                    color = MaterialTheme.colorScheme.secondaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.weight(1f).height(48.dp)
                                 ) {
-                                    val url = remember(emojiKey) { emojiFromKey(emojiKey).getDisplayUrl() }
-                                    AsyncImage(
-                                        model = url,
-                                        contentDescription = emojiKey,
-                                        modifier = Modifier.size(24.dp)
-                                    )
+                                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                        val url = remember(emojiKey) { emojiFromKey(emojiKey).getDisplayUrl() }
+                                        AsyncImage(
+                                            model = url,
+                                            contentDescription = emojiKey,
+                                            modifier = Modifier.size(24.dp)
+                                        )
+                                    }
                                 }
                             }
-                            IconButton(
+                            Surface(
                                 onClick = {
                                     showReactionPicker = true
                                     onDismiss()
                                 },
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .background(MaterialTheme.colorScheme.surfaceContainerHighest, CircleShape)
+                                shape = connectedReactionShape(actionCount - 1, actionCount),
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.weight(1f).height(48.dp)
                             ) {
-                                Icon(Icons.Filled.AddReaction, null, modifier = Modifier.size(24.dp))
+                                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Filled.AddReaction(), null, modifier = Modifier.size(24.dp))
+                                }
                             }
                         }
                     }
@@ -616,11 +644,11 @@ fun MessageItem(
                             val namePosition = remember { floatArrayOf(0f, 0f) }
                             UsernameView(
                                 name = cMember?.nick ?: cAuthor.global_name ?: cAuthor.username ?: "Unknown User",
-                                style = cMember?.display_name_styles ?: cAuthor.display_name_styles,
+                                style = if (Settings.shared.showDisplayNameStyles) cMember?.display_name_styles ?: cAuthor.display_name_styles else null,
                                 baseStyle = if (useBubbles) MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
                                 else MaterialTheme.typography.titleSmall.copy(
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 15.sp
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 16.sp
                                 ),
                                 color = displayColor,
                                 roleGradient = roleGradient,
@@ -654,9 +682,8 @@ fun MessageItem(
                             Spacer(Modifier.width(8.dp))
                             MessageTimestamp(
                                 timestamp = message.timestamp,
-                                style = if (useBubbles) MaterialTheme.typography.labelSmall
-                                else MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (useBubbles) 0.7f else 0.5f)
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
                             )
 
                             if (message.isDeleted) {
@@ -692,7 +719,7 @@ fun MessageItem(
                                     content = message.content,
                                     style = if (useBubbles) MaterialTheme.typography.bodyMedium
                                     else MaterialTheme.typography.bodyLarge.copy(
-                                        fontSize = 15.sp * settingsStore.chatboxFontSize,
+                                        fontSize = 16.sp * settingsStore.chatboxFontSize,
                                         lineHeight = 20.sp * settingsStore.chatboxFontSize
                                     ),
                                     color = if (message.isDeleted) MaterialTheme.colorScheme.error else if (useBubbles) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onBackground
@@ -707,7 +734,7 @@ fun MessageItem(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Icon(
-                                Icons.Rounded.Error,
+                                Icons.Rounded.Error(),
                                 null,
                                 tint = MaterialTheme.colorScheme.error,
                                 modifier = Modifier.size(14.dp)
@@ -732,7 +759,43 @@ fun MessageItem(
                         }
                     }
 
-                    MessageBody(message)
+                    if (message.isEphemeral) {
+                        Row(
+                            modifier = Modifier.padding(top = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "Only you can see this",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = "Dismiss",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.clickableCursor {
+                                    scope.launch { messageStore.dismissEphemeral(message) }
+                                }
+                            )
+                        }
+                    }
+
+                    val commandStore = koinInject<me.lampu.lampcord.shared.state.CommandStore>()
+    CompositionLocalProvider(
+        LocalComponentInteraction provides ComponentInteractionHandler { customId, componentType, values ->
+            if (!message.isPending) {
+                commandStore.sendComponentInteraction(
+                    message = message,
+                    customId = customId,
+                    componentType = componentType,
+                    values = values
+                )
+            }
+        }
+    ) {
+        MessageBody(message)
+    }
 
                     message.message_snapshots?.firstOrNull()?.let {
                         ForwardedMessage(message)
@@ -742,7 +805,9 @@ fun MessageItem(
                         ThreadStarterBar(message.thread)
                     }
 
-                    ReactionsView(message)
+                    if (userSettings?.render_reactions != false) {
+                        ReactionsView(message, onAddReaction = { showReactionPicker = true })
+                    }
                 }
 
                 Column(modifier = Modifier.fillMaxWidth()) {
@@ -750,8 +815,23 @@ fun MessageItem(
                         ReplyBar(message.referenced_message)
                     }
 
-                    if (message.interaction != null) {
-                        InteractionHeader(message.interaction, guildId = guildId)
+                    val headerInteraction = message.interaction ?: message.interaction_metadata?.let { metadata ->
+                        // Ephemeral responses carry interaction_metadata instead of
+                        // interaction; metadata has no command name, so use a
+                        // type-based label and reuse the existing header UI.
+                        MessageInteraction(
+                            id = metadata.id,
+                            type = metadata.type,
+                            name = when (metadata.type) {
+                                3 -> "component"
+                                5 -> "modal"
+                                else -> "command"
+                            },
+                            user = metadata.user
+                        )
+                    }
+                    if (headerInteraction != null) {
+                        InteractionHeader(headerInteraction, guildId = guildId)
                     }
 
                     if (isCompact) {
@@ -761,16 +841,16 @@ fun MessageItem(
 
                                 Box(
                                     modifier = Modifier
-                                        .size(20.dp)
-                                        .padding(top = 2.dp)
+                                        .size(16.dp)
+                                        .padding(top = 3.dp)
                                         .onGloballyPositioned { avatarPosition = it.positionInRoot() }
                                 ) {
                                     UserAvatar(
                                         user = cAuthor,
-                                        size = 20.dp,
+                                        size = 16.dp,
                                         guildId = guildId,
                                         memberAvatar = cMember?.avatar,
-                                        decorationData = cMember?.avatar_decoration_data,
+                                        decorationData = if (Settings.shared.showAvatarDecorations) cMember?.avatar_decoration_data else null,
                                         modifier = Modifier.pointerClickable(enabled = !isPreview) { profileStore.showProfile(cAuthor.id, guildId, avatarPosition) },
                                         isHovered = isHovered
                                     )
@@ -796,7 +876,7 @@ fun MessageItem(
                                         ) {
                                             UsernameView(
                                                 name = cMember?.nick ?: cAuthor.global_name ?: cAuthor.username ?: "Unknown User",
-                                                style = cMember?.display_name_styles ?: cAuthor.display_name_styles,
+                                                style = if (Settings.shared.showDisplayNameStyles) cMember?.display_name_styles ?: cAuthor.display_name_styles else null,
                                                 baseStyle = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
                                                 color = displayColor,
                                                 roleGradient = roleGradient,
@@ -864,14 +944,50 @@ fun MessageItem(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        Icon(Icons.Rounded.Error, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(14.dp))
+                                        Icon(Icons.Rounded.Error(), null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(14.dp))
                                         Text(text = message.sendError, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
                                         Text(text = stringResource(Res.string.retry), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.clickableCursor { messageStore.retryMessage(message) })
                                         Text(text = stringResource(Res.string.delete), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.clickableCursor { messageStore.deletePendingMessage(message) })
                                     }
                                 }
 
-                                MessageBody(message)
+                                if (message.isEphemeral) {
+                                    Row(
+                                        modifier = Modifier.padding(top = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            text = "Only you can see this",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Text(
+                                            text = "Dismiss",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.clickableCursor {
+                                                scope.launch { messageStore.dismissEphemeral(message) }
+                                            }
+                                        )
+                                    }
+                                }
+
+                                val commandStore = koinInject<me.lampu.lampcord.shared.state.CommandStore>()
+    CompositionLocalProvider(
+        LocalComponentInteraction provides ComponentInteractionHandler { customId, componentType, values ->
+            if (!message.isPending) {
+                commandStore.sendComponentInteraction(
+                    message = message,
+                    customId = customId,
+                    componentType = componentType,
+                    values = values
+                )
+            }
+        }
+    ) {
+        MessageBody(message)
+    }
 
                                 message.message_snapshots?.firstOrNull()?.let {
                                     ForwardedMessage(message)
@@ -881,7 +997,9 @@ fun MessageItem(
                                     ThreadStarterBar(message.thread)
                                 }
 
-                                ReactionsView(message)
+                                if (userSettings?.render_reactions != false) {
+                                    ReactionsView(message, onAddReaction = { showReactionPicker = true })
+                                }
                             }
                         }
                     } else if (useBubbles) {
@@ -899,7 +1017,7 @@ fun MessageItem(
                                         size = 40.dp,
                                         guildId = guildId,
                                         memberAvatar = cMember?.avatar,
-                                        decorationData = cMember?.avatar_decoration_data,
+                                        decorationData = if (Settings.shared.showAvatarDecorations) cMember?.avatar_decoration_data else null,
                                         modifier = Modifier.pointerClickable { profileStore.showProfile(cAuthor.id, guildId, avatarPosition) },
                                         isHovered = isHovered
                                     )
@@ -908,11 +1026,11 @@ fun MessageItem(
                                 Spacer(modifier = Modifier.width(40.dp))
                             }
 
-                            Spacer(modifier = Modifier.width(8.dp))
+                            Spacer(modifier = Modifier.width(12.dp))
 
                             val bubbleColor = when {
                                 isHighlighted -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
-                                isMentioned -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f)
+                                isMentioned -> MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.45f)
                                 message.isDeleted -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f)
                                 message.sendError != null -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.25f)
                                 isHovered || showReactionPicker -> MaterialTheme.colorScheme.surfaceContainerHighest
@@ -944,7 +1062,7 @@ fun MessageItem(
                                         size = 40.dp,
                                         guildId = guildId,
                                         memberAvatar = cMember?.avatar,
-                                        decorationData = cMember?.avatar_decoration_data,
+                                        decorationData = if (Settings.shared.showAvatarDecorations) cMember?.avatar_decoration_data else null,
                                         modifier = Modifier.pointerClickable { profileStore.showProfile(cAuthor.id, guildId, avatarPosition) },
                                         isHovered = isHovered
                                     )
@@ -953,7 +1071,7 @@ fun MessageItem(
                                 Spacer(modifier = Modifier.width(40.dp))
                             }
 
-                            Spacer(modifier = Modifier.width(8.dp))
+                            Spacer(modifier = Modifier.width(12.dp))
 
                             Column {
                                 MessageMainContent()
@@ -965,46 +1083,62 @@ fun MessageItem(
         }
 
         val isMe = message.author?.id == currentUser?.id
-        val showActions = isHovered || showReactionPicker || showMessageContextMenu
-        if (showActions) {
-            val actions = remember(message, isMe) {
-                val list = mutableListOf(
-                    Triple(Icons.Filled.AddReaction, "Add Reaction") { showReactionPicker = true },
-                    Triple(Icons.Rounded.Reply, "Reply") { messageStore.replyingTo = message },
-                    Triple(Icons.Filled.Forward, "Forward") {
-                        navigationStore.forwardingMessage = message
-                    }
-                )
-                if (isMe) {
-                    list.add(Triple(Icons.Filled.Edit, "Edit") {
-                        messageStore.editingMessage = message
-                    })
+        val isMobile = getPlatformName() == "android" || getPlatformName() == "ios"
+        LaunchedEffect(hoverExitRequested, isActionsHovered, showReactionPicker, showMessageContextMenu) {
+            if (hoverExitRequested && !isActionsHovered && !showReactionPicker && !showMessageContextMenu) {
+                kotlinx.coroutines.delay(150)
+                if (hoverExitRequested && !isActionsHovered && !showReactionPicker && !showMessageContextMenu) {
+                    isHovered = false
+                    hoverExitRequested = false
                 }
-                list.add(Triple(Icons.Filled.Tag, "Create Thread") { showCreateThreadDialog = true })
-                list.add(Triple(Icons.Filled.MoreHoriz, "More") { showMessageContextMenu = true })
-                list
+            }
+        }
+        val showActions = !isMobile && (isHovered || isActionsHovered || showReactionPicker || showMessageContextMenu)
+        if (!showActions) {
+            isActionsHovered = false
+            if (!showReactionPicker && !showMessageContextMenu) hoverExitRequested = false
+        }
+        if (showActions) {
+            val actions = buildList {
+                if (canAddReaction) {
+                    add(Triple<@Composable () -> ImageVector, String, () -> Unit>({ Icons.Filled.AddReaction() }, "Add Reaction") { showReactionPicker = true })
+                }
+                add(Triple<@Composable () -> ImageVector, String, () -> Unit>({ Icons.Rounded.Reply() }, "Reply") { messageStore.replyingTo = message })
+                add(Triple<@Composable () -> ImageVector, String, () -> Unit>({ Icons.Filled.Forward() }, "Forward") { navigationStore.forwardingMessage = message })
+                if (isMe) {
+                    add(Triple<@Composable () -> ImageVector, String, () -> Unit>({ Icons.Filled.Edit() }, "Edit") { messageStore.editingMessage = message })
+                }
+                add(Triple<@Composable () -> ImageVector, String, () -> Unit>({ Icons.Filled.Tag() }, "Create Thread") { showCreateThreadDialog = true })
+                add(Triple<@Composable () -> ImageVector, String, () -> Unit>({ Icons.Filled.MoreHoriz() }, "More") { showMessageContextMenu = true })
             }
 
+            val actionOffsetY = with(androidx.compose.ui.platform.LocalDensity.current) { (-16).dp.roundToPx() }
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(end = 16.dp)
                     .zIndex(2f)
-                    .graphicsLayer {
-                        clip = false
-                        translationY = -16.dp.toPx()
-                    }
-                    .layout { measurable, constraints ->
-                        val placeable = measurable.measure(constraints)
-                        layout(placeable.width, 0) {
-                            placeable.placeRelative(0, 0)
-                        }
-                    }
             ) {
-                ButtonGroup(
+                androidx.compose.ui.window.Popup(
+                    alignment = Alignment.TopEnd,
+                    offset = androidx.compose.ui.unit.IntOffset(0, actionOffsetY),
+                    properties = androidx.compose.ui.window.PopupProperties(clippingEnabled = false)
+                ) {
+                    ButtonGroup(
                     modifier = Modifier
                         .height(32.dp)
-                        .handCursor(),
+                        .handCursor()
+                        .pointerInput(Unit) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    when (event.type) {
+                                        androidx.compose.ui.input.pointer.PointerEventType.Enter -> isActionsHovered = true
+                                        androidx.compose.ui.input.pointer.PointerEventType.Exit -> isActionsHovered = false
+                                    }
+                                }
+                            }
+                        },
                     overflowIndicator = { menuState -> ButtonGroupDefaults.OverflowIndicator(menuState) },
                     horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)
                 ) {
@@ -1021,36 +1155,27 @@ fun MessageItem(
                                         checked = false,
                                         onCheckedChange = { onClick() },
                                         shapes = shapes,
-                                        colors = ToggleButtonDefaults.tonalToggleButtonColors(),
+                                        colors = FilledTonalToggleButtonDefaults.colors(),
                                         contentPadding = PaddingValues(0.dp),
                                         modifier = Modifier.fillMaxSize()
                                     ) {
-                                        Icon(icon, label, modifier = Modifier.size(18.dp))
+                                        Icon(icon(), label, modifier = Modifier.size(18.dp))
                                     }
 
                                     if (label == "More") {
                                         DropdownMenu(
                                             expanded = showMessageContextMenu,
                                             onDismissRequest = { showMessageContextMenu = false },
-                                            shape = RoundedCornerShape(16.dp)
+                                            shape = RoundedCornerShape(28.dp),
+                                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                                            tonalElevation = 0.dp
                                         ) {
-                                            val groups = contextMenuItems.groupBy { it.group }.values
-                                            groups.forEachIndexed { groupIndex, items ->
-                                                items.forEach { item ->
-                                                    DropdownMenuItem(
-                                                        modifier = Modifier.handCursor(),
-                                                        text = { Text(item.label) },
-                                                        onClick = {
-                                                            item.onClick()
-                                                            showMessageContextMenu = false
-                                                        },
-                                                        leadingIcon = item.icon?.let { itemIcon ->
-                                                            { Icon(itemIcon, null, tint = item.color ?: MaterialTheme.colorScheme.onSurfaceVariant) }
-                                                        }
-                                                    )
-                                                }
-                                                if (groupIndex < groups.size - 1) HorizontalDivider()
-                                            }
+                                            ContextMenuDropdownContent(
+                                                items = contextMenuItems,
+                                                header = null,
+                                                reactions = null,
+                                                onDismiss = { showMessageContextMenu = false }
+                                            )
                                         }
                                     }
                                 }
@@ -1060,11 +1185,12 @@ fun MessageItem(
                                     modifier = Modifier.handCursor(),
                                     text = { Text(label) },
                                     onClick = { onClick() },
-                                    leadingIcon = { Icon(icon, null) }
+                                    leadingIcon = { Icon(icon(), null) }
                                 )
                             }
                         )
                     }
+                }
                 }
             }
         }
@@ -1196,3 +1322,21 @@ private fun Message.isOnlyEmbeddedMediaLink(): Boolean {
     if (link.isEmpty() || link.any(Char::isWhitespace) || !link.startsWith("http", ignoreCase = true)) return false
     return embeds.any { embed -> (embed.type == "gifv" || embed.type == "image") && embed.url == link }
 }
+
+private fun connectedReactionShape(index: Int, count: Int): androidx.compose.ui.graphics.Shape =
+    when {
+        count <= 1 -> RoundedCornerShape(24.dp)
+        index == 0 -> RoundedCornerShape(
+            topStart = 24.dp,
+            bottomStart = 24.dp,
+            topEnd = 6.dp,
+            bottomEnd = 6.dp
+        )
+        index == count - 1 -> RoundedCornerShape(
+            topStart = 6.dp,
+            bottomStart = 6.dp,
+            topEnd = 24.dp,
+            bottomEnd = 24.dp
+        )
+        else -> RoundedCornerShape(6.dp)
+    }

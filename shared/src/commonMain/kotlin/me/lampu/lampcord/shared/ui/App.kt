@@ -2,6 +2,7 @@ package me.lampu.lampcord.shared.ui
 
 import me.lampu.lampcord.shared.ui.components.captcha.CaptchaHost
 import me.lampu.lampcord.shared.ui.components.guilds.PendingInviteHost
+import me.lampu.lampcord.shared.ui.components.oauth.OAuthConsentHost
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.Color
@@ -13,6 +14,7 @@ import coil3.disk.DiskCache
 import coil3.memory.MemoryCache as CoilMemoryCache
 import coil3.network.ktor3.KtorNetworkFetcherFactory
 import coil3.request.crossfade as coilCrossfade
+import coil3.svg.SvgDecoder
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.defaultRequest
@@ -22,6 +24,7 @@ import me.lampu.lampcord.shared.api.httpClientEngine
 import me.lampu.lampcord.shared.imaging.platformImageDecoders
 import me.lampu.lampcord.shared.settings.ThemeMode
 import me.lampu.lampcord.shared.state.*
+import me.lampu.lampcord.shared.ui.icons.ProvideIconPack
 import me.lampu.lampcord.shared.ui.theme.LampcordTheme
 import me.lampu.lampcord.shared.utils.ProvideClipboard
 import me.lampu.lampcord.shared.utils.getAppStoragePath
@@ -32,7 +35,7 @@ import org.koin.compose.koinInject
 
 @OptIn(ExperimentalResourceApi::class)
 @Composable
-fun App() {
+fun App(onExitApp: () -> Unit = {}) {
     val settingsStore: SettingsStore = koinInject()
 
     val useDarkTheme = when (settingsStore.themeMode) {
@@ -41,7 +44,11 @@ fun App() {
         ThemeMode.AUTO -> isSystemInDarkTheme()
     }
 
-    val pureBlack = settingsStore.pureBlack && useDarkTheme
+    // Onyx is its own near-black tone ladder matching Requiem desktop; the
+    // legacy pure-black flatten must not apply on top of it.
+    val pureBlack = settingsStore.pureBlack &&
+        useDarkTheme &&
+        settingsStore.discordThemeVariant != me.lampu.lampcord.shared.settings.DiscordThemeVariant.ONYX
 
     val languageTag = settingsStore.language
         .takeUnless { it == me.lampu.lampcord.shared.i18n.LANGUAGE_SYSTEM }
@@ -64,16 +71,25 @@ fun App() {
         seedColor = seedColor,
         paletteStyle = settingsStore.themePaletteStyle,
         useMaterialYou = settingsStore.materialYou,
+        themeVariant = settingsStore.discordThemeVariant,
         appFont = settingsStore.appFont,
         fontScale = settingsStore.fontScale,
         customFontPath = settingsStore.customFontPath,
     ) {
-        me.lampu.lampcord.shared.i18n.ProvideAppLocale(languageTag) {
-            ProvideClipboard()
-            MainScreen()
-            UpdatePrompt()
-            PendingInviteHost()
-            CaptchaHost()
+        androidx.compose.runtime.CompositionLocalProvider(
+            me.lampu.lampcord.shared.ui.icons.LocalPackIconUrl provides { assetName ->
+                me.lampu.lampcord.shared.ui.icons.ThemePacks.url(settingsStore.iconPack, assetName)
+            }
+        ) {
+        ProvideIconPack(settingsStore.iconPack) {
+            me.lampu.lampcord.shared.i18n.ProvideAppLocale(languageTag) {
+                ProvideClipboard()
+                MainScreen(onExitApp = onExitApp)
+                PendingInviteHost()
+                CaptchaHost()
+                OAuthConsentHost()
+            }
+        }
         }
     }
 }
@@ -105,6 +121,7 @@ fun newCoilImageLoader(context: CoilPlatformContext): ImageLoader {
     return ImageLoader.Builder(context)
         .components {
             add(KtorNetworkFetcherFactory(imageHttpClient))
+            add(SvgDecoder.Factory())
 
             platformImageDecoders().forEach { add(it) }
         }
@@ -116,9 +133,9 @@ fun newCoilImageLoader(context: CoilPlatformContext): ImageLoader {
         }
         .memoryCache {
             CoilMemoryCache.Builder()
-                .maxSizeBytes(32 * 1024 * 1024)
+                .maxSizeBytes(if (isMobile) 32L * 1024 * 1024 else 24L * 1024 * 1024)
                 .build()
         }
-        .coilCrossfade(true)
+        .coilCrossfade(false)
         .build()
 }

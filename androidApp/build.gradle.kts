@@ -8,9 +8,17 @@ plugins {
     alias(libs.plugins.compose.compiler)
 }
 
+// The old lampcord-ffi crate is gone. The Requiem core bridge is not wired up yet,
+// so mobile stays on the Kotlin gateway until the new FFI lands.
+val rustCoreEnabled = false
+
 android {
     namespace = "me.lampu.lampcord"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 1
+        }
+    }
 
     val keystoreProperties = Properties().apply {
         val propertiesFile = rootProject.file("local.properties")
@@ -52,6 +60,8 @@ android {
         }
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+        buildConfigField("boolean", "RUST_CORE", rustCoreEnabled.toString())
 
         ndk { abiFilters += (providers.gradleProperty("voiceAbis").orNull ?: "armeabi-v7a,arm64-v8a,x86,x86_64").split(",") }
         externalNativeBuild {
@@ -112,6 +122,19 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
+    }
+
+    packaging {
+        resources {
+            // Fonts are loaded from Android assets (assets/font/...). The same files are also
+            // packaged as root java resources (font/...), duplicating ~1.5MB compressed.
+            excludes += listOf(
+                "font/*.otf",
+                "font/*.ttf",
+                "font/*.txt"
+            )
+        }
     }
 
     sourceSets["main"].assets.directories.add(rootProject.layout.projectDirectory.dir("shared/src/commonMain/resources").asFile.path)
@@ -119,6 +142,7 @@ android {
 
 dependencies {
     implementation(project(":shared"))
+    implementation(libs.kotlinx.serialization.json)
     implementation(libs.koin.android)
     implementation(libs.firebase.messaging)
     implementation(libs.material)

@@ -5,6 +5,11 @@ import kotlinx.coroutines.CancellationException
 import kotlin.time.Clock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -19,9 +24,11 @@ import me.lampu.lampcord.shared.api.UserApi
 import me.lampu.lampcord.shared.model.Channel
 import me.lampu.lampcord.shared.model.Guild
 import me.lampu.lampcord.shared.model.Invite
+import me.lampu.lampcord.shared.model.Message
 import me.lampu.lampcord.shared.model.Onboarding
 import me.lampu.lampcord.shared.model.memberListId
 import me.lampu.lampcord.shared.notifications.MessageNotifier
+import me.lampu.lampcord.shared.ui.navigation.BackInterceptor
 import me.lampu.lampcord.shared.settings.Settings
 import me.lampu.lampcord.shared.utils.Logging
 
@@ -43,6 +50,8 @@ class NavigationStore(
     private val scope: CoroutineScope,
     val onChannelSelected: () -> Unit = {}
 ) {
+    val backInterceptor = BackInterceptor()
+
     private val _focusChatRequest = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     val focusChatRequest = _focusChatRequest.asSharedFlow()
 
@@ -76,9 +85,14 @@ class NavigationStore(
         onChannelSelected()
     }
 
+    var lastSelectedGuild: me.lampu.lampcord.shared.model.Guild? by mutableStateOf(null)
+
     var selectedGuild: me.lampu.lampcord.shared.model.Guild?
         get() = selectionStore.selectedGuild
-        set(value) { selectionStore.selectedGuild = value }
+        set(value) {
+            if (value != null) lastSelectedGuild = value
+            selectionStore.selectedGuild = value
+        }
 
     var selectedChannel: me.lampu.lampcord.shared.model.Channel?
         get() = selectionStore.selectedChannel
@@ -102,12 +116,56 @@ class NavigationStore(
     var isSettingsVisible by mutableStateOf(false)
     var isQuickSwitcherVisible by mutableStateOf(false)
     var isSearchVisible by mutableStateOf(false)
+    var isFloatingSearchVisible by mutableStateOf(false)
+    /** Requests the server-wide GlobalSearch screen (DM header search). */
+    var requestGlobalSearch by mutableStateOf(false)
+    /** When false, the channel search opens server-wide (no in:channel filter). */
+    var searchScopeToChannel by mutableStateOf(true)
     var isServerMenuVisible by mutableStateOf(false)
     var isServerSettingsVisible by mutableStateOf(false)
     var isChannelsAndRolesVisible by mutableStateOf(false)
+    var onboardingGuild by mutableStateOf<me.lampu.lampcord.shared.model.Guild?>(null)
+    var onboardingInitial by mutableStateOf(false)
+    private val dismissedOnboardingGuilds = mutableSetOf<String>()
+    fun openOnboarding(guild: me.lampu.lampcord.shared.model.Guild, initial: Boolean = false) {
+        onboardingInitial = initial
+        onboardingGuild = guild
+    }
+    fun closeOnboarding(dismissed: Boolean = false) {
+        val id = onboardingGuild?.id
+        if (dismissed && id != null) dismissedOnboardingGuilds += id
+        onboardingGuild = null
+        onboardingInitial = false
+    }
+    fun isOnboardingDismissed(guildId: String) = guildId in dismissedOnboardingGuilds
     var isNotificationsSettingsVisible by mutableStateOf(false)
     var isMediaPickerVisible by mutableStateOf(false)
     var isEmojiPickerVisible by mutableStateOf(false)
+    var emojiPickerInitialTab by mutableStateOf(0)
+
+    /** Discord only learns a custom-keyboard height while a chat input is focused. */
+    var isChatInputFocused by mutableStateOf(false)
+
+    /** The expression and media pickers share one custom-keyboard surface. */
+    val isCustomKeyboardPickerVisible: Boolean
+        get() = isMediaPickerVisible || isEmojiPickerVisible
+
+    fun openEmojiPicker() {
+        isMediaPickerVisible = false
+        isEmojiPickerVisible = true
+    }
+
+    fun openMediaPicker() {
+        isEmojiPickerVisible = false
+        isMediaPickerVisible = true
+    }
+
+    fun closeCustomKeyboardPicker() {
+        isEmojiPickerVisible = false
+        isMediaPickerVisible = false
+    }
+
+    var isAddFriendVisible by mutableStateOf(false)
     var isPinsVisible by mutableStateOf(false)
     var isThreadPanelVisible by mutableStateOf(false)
     var isProfilePanelVisible by mutableStateOf(true)
@@ -167,6 +225,22 @@ class NavigationStore(
         }
     }
 
+    fun setDmPinned(channelId: String, pinned: Boolean) {
+        scope.launch {
+            val existing = guildStore.privateChannels.value.find { it.id == channelId } ?: return@launch
+            val currentFlags = existing.flags ?: 0
+            val newFlags = if (pinned) currentFlags or (1 shl 1) else currentFlags and (1 shl 1).inv()
+            // Optimistic update
+            guildStore.handleChannelCreateOrUpdate(existing.copy(flags = newFlags))
+
+            val ok = if (pinned) channelApi.pinDmChannel(channelId) else channelApi.unpinDmChannel(channelId)
+            if (!ok) {
+                // Revert on failure
+                guildStore.handleChannelCreateOrUpdate(existing.copy(flags = currentFlags))
+            }
+        }
+    }
+
     var isAttachmentViewerVisible by mutableStateOf(false)
     var attachmentViewerItems by mutableStateOf<List<me.lampu.lampcord.shared.model.DiscordMedia>>(emptyList())
     var attachmentViewerIndex by mutableStateOf(0)
@@ -184,6 +258,10 @@ class NavigationStore(
     var forwardingMessage by mutableStateOf<me.lampu.lampcord.shared.model.Message?>(null)
 
     var isForumLoading by mutableStateOf(false)
+    var isForumLoadingMore by mutableStateOf(false)
+    var forumRecentMessages by mutableStateOf<Map<String, Message>>(emptyMap())
+    var forumArchivedHasMore by mutableStateOf(false)
+    private var forumArchivedOffset = 0
     var shouldMentionReply by mutableStateOf(true)
 
     fun startForwarding(message: me.lampu.lampcord.shared.model.Message) {
@@ -193,6 +271,8 @@ class NavigationStore(
 
     private var guildLoadingJob: Job? = null
     private var channelLoadingJob: Job? = null
+    private var prefetchJob: Job? = null
+    private val prefetchedAtMillis = mutableMapOf<String, Long>()
     var lastRequestedKey: String? = null
 
     fun selectHome() {
@@ -229,6 +309,7 @@ class NavigationStore(
                     selectedChannel = null
                 }
             }
+            prefetchDms(channels)
         }
     }
 
@@ -334,12 +415,34 @@ class NavigationStore(
             memberListStore.memberCount = null
         }
 
+        prefetchGuildChannels(guild.id, excludeChannelId = optimisticChannel?.id)
+
         guildLoadingJob = scope.launch {
             subscribeCallback(guild.id)
-            userStore.currentUser.value?.id?.let { userId ->
-                val member = guildApi.getGuildMember(guild.id, userId)
-                if (member != null) userStore.cacheMember(guild.id, userId, member)
+            val memberJob = launch {
+                userStore.currentUser.value?.id?.let { userId ->
+                    val member = guildApi.getGuildMember(guild.id, userId)
+                    if (member != null) userStore.cacheMember(guild.id, userId, member)
+                }
             }
+            val onboardingJob = launch {
+                selectedGuildOnboarding = null
+                if (guild.features?.contains("ONBOARDING") == true ||
+                    guild.features?.contains("COMMUNITY") == true
+                ) {
+                    selectedGuildOnboarding = channelApi.getGuildOnboarding(guild.id)
+                }
+            }
+            val commandsJob = launch {
+                try {
+                    val index = guildApi.getCommandIndex(guild.id)
+                    commandStore.clear()
+                    index?.let {
+                        commandStore.setCommands(it.application_commands, it.applications)
+                    }
+                } catch (_: Exception) { }
+            }
+
             val guildChannels = channelApi.getGuildChannels(guild.id)
             if (guildChannels.isNotEmpty()) {
                 val filtered = guildChannels.filter { it.type in listOf(0, 1, 2, 3, 4, 5, 13, 15, 16) }.sortedBy { it.position }
@@ -359,18 +462,14 @@ class NavigationStore(
                 selectChannel(finalChannelToSelect, explicitlySelected = targetChannelId != null)
             }
 
-            selectedGuildOnboarding = null
-            if (guild.features?.contains("ONBOARDING") == true) {
-                selectedGuildOnboarding = channelApi.getGuildOnboarding(guild.id)
-            }
-
+            memberJob.join()
+            onboardingJob.join()
+            commandsJob.join()
+            // Merge user-installed/global app commands after guild commands load.
             try {
-                val index = guildApi.getCommandIndex(guild.id)
-                commandStore.clear()
-                index?.let {
-                    commandStore.setCommands(it.application_commands, it.applications)
-                }
-            } catch (e: Exception) { }
+                commandStore.loadUserCommandIndex()
+            } catch (_: Exception) { }
+
         }
     }
 
@@ -393,10 +492,23 @@ class NavigationStore(
         isFriendsSelected = false
         if (channel.guild_id == null) {
             isFavoritesSelected = false
+            // Load user-installed + DM channel command indexes for app command discovery.
+            scope.launch {
+                try {
+                    commandStore.loadUserCommandIndex()
+                    commandStore.loadChannelCommandIndex(channel.id)
+                } catch (_: Exception) {}
+            }
         }
         isChannelsAndRolesVisible = false
         isServerSettingsVisible = false
         channelLoadingJob?.cancel()
+        prefetchJob?.cancel()
+        if (!sameChannel) {
+            messageStore.replyingTo = null
+            messageStore.editingMessage = null
+            commandStore.clearActiveCommand()
+        }
         selectedChannel = channel
         selectedThread = null
         // Restoring the last channel in the background must not clear its notifications.
@@ -409,6 +521,9 @@ class NavigationStore(
         if (guild != null) {
             val expectedId = channel.member_list_id ?: channel.memberListId(guild)
             memberListStore.setExpectedId(guild.id, expectedId, guild.member_count ?: 0)
+            if (memberListStore.memberListItems.none { it != null }) {
+                memberListStore.requestMemberListRange(listOf(listOf(0, 99)))
+            }
         }
 
         if (!sameChannel) {
@@ -422,9 +537,23 @@ class NavigationStore(
             if (channel.type == 1 || channel.type == 3) {
                 val userId = channel.recipients?.firstOrNull()?.id ?: channel.recipient_ids?.firstOrNull()
                 if (userId != null) {
+                    val cachedSidebar = profileStore.getCachedProfile(userId, null)
+                    profileStore.sidebarProfile = cachedSidebar
+                    profileStore.isSidebarProfileLoading = cachedSidebar == null
+                    launch {
+                        try {
+                            userApi.getUserProfile(userId)?.let { fetched ->
+                                profileStore.cacheProfile(fetched, null)
+                                if (selectedChannel?.id == channel.id) {
+                                    profileStore.sidebarProfile = fetched
+                                }
+                            }
+                        } finally {
+                            profileStore.isSidebarProfileLoading = false
+                        }
+                    }
+                } else {
                     profileStore.sidebarProfile = null
-                    profileStore.isSidebarProfileLoading = true
-                    profileStore.sidebarProfile = userApi.getUserProfile(userId)
                     profileStore.isSidebarProfileLoading = false
                 }
             } else {
@@ -434,21 +563,36 @@ class NavigationStore(
 
             if (channel.type == 15) {
                 isForumLoading = true
+                forumArchivedOffset = 0
+                val recent = mutableMapOf<String, Message>()
                 try {
-                    val searchThreads = channelApi.searchThreads(channel.id)
-                    searchThreads?.threads?.forEach {
-                        guildStore.handleChannelCreateOrUpdate(it.copy(guild_id = channel.guild_id))
+                    fun ingest(page: me.lampu.lampcord.shared.model.ThreadListResponse?) {
+                        page?.threads?.forEach {
+                            guildStore.handleChannelCreateOrUpdate(it.copy(guild_id = channel.guild_id))
+                        }
+                        page?.most_recent_messages?.forEach { message ->
+                            recent[message.channel_id] = message
+                            message.author?.let { userStore.handleUserUpdate(it) }
+                            val member = message.member
+                            val author = message.author
+                            if (member != null && author != null && channel.guild_id != null) {
+                                userStore.cacheMember(channel.guild_id, author.id, member)
+                            }
+                        }
                     }
-
-                    val activeThreads = channelApi.getActiveThreads(channel.id)
-                    activeThreads?.threads?.forEach {
-                        guildStore.handleChannelCreateOrUpdate(it.copy(guild_id = channel.guild_id))
+                    forumRecentMessages = emptyMap()
+                    forumArchivedHasMore = false
+                    val (active, searched, archived) = coroutineScope {
+                        val activeDeferred = async { channelApi.getActiveThreads(channel.id) }
+                        val searchedDeferred = async { channelApi.searchThreads(channel.id, limit = 25) }
+                        val archivedDeferred = async { channelApi.searchThreads(channel.id, limit = 25, archived = true, offset = 0) }
+                        Triple(activeDeferred.await(), searchedDeferred.await(), archivedDeferred.await())
                     }
-
-                    val archivedThreads = channelApi.getArchivedPublicThreads(channel.id, 50)
-                    archivedThreads?.threads?.forEach {
-                        guildStore.handleChannelCreateOrUpdate(it.copy(guild_id = channel.guild_id))
-                    }
+                    ingest(active)
+                    ingest(searched)
+                    forumArchivedHasMore = archived?.has_more == true
+                    ingest(archived)
+                    forumRecentMessages = recent
                 } catch (e: Exception) {
                     e.printStackTrace()
                 } finally {
@@ -462,7 +606,85 @@ class NavigationStore(
                     }
                 }
                 messageStore.addMessages(channel.id, channelMessages)
-                channelMessages.firstOrNull()?.let { readStateStore.ackMessage(channel.id, it.id) }
+                prefetchedAtMillis[channel.id] = Clock.System.now().toEpochMilliseconds()
+            }
+            scheduleContextualPrefetch(channel)
+        }
+    }
+
+    private fun scheduleContextualPrefetch(activeChannel: Channel) {
+        val guildId = activeChannel.guild_id
+        if (guildId != null) {
+            prefetchGuildChannels(guildId, excludeChannelId = activeChannel.id)
+        } else {
+            prefetchDms(guildStore.privateChannels.value, excludeChannelId = activeChannel.id)
+        }
+    }
+
+    private fun prefetchDms(dms: List<Channel>, excludeChannelId: String? = null) {
+        val targets = dms
+            .filter { it.id != excludeChannelId && it.type in listOf(1, 3) }
+            .sortedByDescending { it.lastMessageId()?.toLongOrNull() ?: 0L }
+            .take(12)
+        prefetchChannels(targets, warmProfiles = true)
+    }
+
+    private fun prefetchGuildChannels(guildId: String, excludeChannelId: String? = null) {
+        val targets = guildStore.allGuildChannels.value.values
+            .filter { it.guild_id == guildId && it.id != excludeChannelId && it.type in listOf(0, 5) }
+            .sortedWith(
+                compareByDescending<Channel> { it.lastMessageId()?.toLongOrNull() ?: 0L }
+                    .thenBy { it.position ?: Int.MAX_VALUE }
+            )
+            .take(8)
+        prefetchChannels(targets, warmProfiles = false)
+    }
+
+    private fun prefetchChannels(channels: List<Channel>, warmProfiles: Boolean) {
+        val now = Clock.System.now().toEpochMilliseconds()
+        val toFetch = channels.filter { ch ->
+            messageStore.cachedMessages(ch.id).size < 20 &&
+                now - (prefetchedAtMillis[ch.id] ?: 0L) > 60_000L
+        }
+        if (toFetch.isEmpty()) return
+
+        prefetchJob?.cancel()
+        prefetchJob = scope.launch {
+            val gate = Semaphore(3)
+            coroutineScope {
+                toFetch.mapIndexed { index, ch ->
+                    async {
+                        gate.withPermit {
+                            prefetchedAtMillis[ch.id] = Clock.System.now().toEpochMilliseconds()
+                            try {
+                                val msgs = messageApi.getChannelMessages(ch.id)
+                                if (msgs.isNotEmpty()) {
+                                    msgs.forEach { msg ->
+                                        msg.author?.let { author ->
+                                            msg.member?.let { m ->
+                                                userStore.cacheMember(ch.guild_id ?: "", author.id, m)
+                                            }
+                                        }
+                                    }
+                                    messageStore.addMessages(ch.id, msgs)
+                                }
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Exception) { }
+
+                            if (warmProfiles && index < 6 && ch.type == 1) {
+                                val userId = ch.recipients?.firstOrNull()?.id ?: ch.recipient_ids?.firstOrNull()
+                                if (userId != null && profileStore.getCachedProfile(userId, null) == null) {
+                                    try {
+                                        userApi.getUserProfile(userId)?.let { profileStore.cacheProfile(it, null) }
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (_: Exception) { }
+                                }
+                            }
+                        }
+                    }
+                }.awaitAll()
             }
         }
     }
@@ -483,8 +705,8 @@ class NavigationStore(
                     }
                 }
                 messageStore.mergeMessages(channel.id, latest)
-                if (selectedChannel?.id == channel.id && shouldAutoAcknowledge(channel.id)) {
-                    latest.firstOrNull()?.let { readStateStore.ackMessage(channel.id, it.id) }
+                if (selectedChannel?.id == channel.id) {
+                    readStateStore.onHistory(channel.id)
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -494,11 +716,50 @@ class NavigationStore(
         }
     }
 
+    fun loadMoreForumThreads() {
+        val channel = selectedChannel ?: return
+        if (channel.type != 15 || isForumLoadingMore || !forumArchivedHasMore) return
+        isForumLoadingMore = true
+        scope.launch {
+            try {
+                forumArchivedOffset += 25
+                val page = channelApi.searchThreads(
+                    channel.id,
+                    limit = 25,
+                    archived = true,
+                    offset = forumArchivedOffset
+                )
+                page?.threads?.forEach {
+                    guildStore.handleChannelCreateOrUpdate(it.copy(guild_id = channel.guild_id))
+                }
+                val recent = forumRecentMessages.toMutableMap()
+                page?.most_recent_messages?.forEach { message ->
+                    recent[message.channel_id] = message
+                    message.author?.let { userStore.handleUserUpdate(it) }
+                    val member = message.member
+                    val author = message.author
+                    if (member != null && author != null && channel.guild_id != null) {
+                        userStore.cacheMember(channel.guild_id, author.id, member)
+                    }
+                }
+                forumRecentMessages = recent
+                forumArchivedHasMore = page?.has_more == true
+            } catch (_: Exception) {
+                forumArchivedHasMore = false
+            } finally {
+                isForumLoadingMore = false
+            }
+        }
+    }
+
     fun selectThread(channel: Channel, explicitlySelected: Boolean = false) {
         val sameThread = selectedThread?.id == channel.id
         val hasMessages = messageStore.hasMessages(channel.id)
 
-        if (sameThread && hasMessages) return
+        if (sameThread && hasMessages) {
+            if (explicitlySelected) triggerFocusChat()
+            return
+        }
 
         isChannelsAndRolesVisible = false
         isServerSettingsVisible = false
@@ -509,6 +770,9 @@ class NavigationStore(
         if (guild != null) {
             val expectedId = channel.member_list_id ?: channel.id
             memberListStore.setExpectedId(guild.id, expectedId, channel.member_count ?: 0)
+            if (memberListStore.memberListItems.none { it != null }) {
+                memberListStore.requestMemberListRange(listOf(listOf(0, 99)))
+            }
         }
 
         messageStore.loadLoggedMessages(channel.id)
@@ -522,6 +786,10 @@ class NavigationStore(
             messageStore.addMessages(channel.id, channelMessages)
             channelMessages.firstOrNull()?.let { readStateStore.ackMessage(channel.id, it.id) }
         }
+    }
+
+    fun closeThread() {
+        selectedThread = null
     }
 
     fun selectChannelById(channelId: String, explicitlySelected: Boolean = false) {
@@ -558,15 +826,31 @@ class NavigationStore(
         isConnected = false
         isConnecting = false
         isSettingsVisible = false
+        settingsCategory = null
         isQuickSwitcherVisible = false
         isSearchVisible = false
         isServerSettingsVisible = false
+        channelSettingsChannel = null
         isChannelsAndRolesVisible = false
+        isNotificationsSettingsVisible = false
+        isEmojiPickerVisible = false
+        isAddFriendVisible = false
+        isThreadPanelVisible = false
+        isProfilePanelVisible = true
+        isMemberListModalVisible = false
+        isServerMenuVisible = false
         isMediaPickerVisible = false
         isPinsVisible = false
+        isAttachmentViewerVisible = false
+        attachmentViewerItems = emptyList()
+        attachmentViewerIndex = 0
+        forwardingMessage = null
         isForumLoading = false
         guildLoadingJob?.cancel()
         channelLoadingJob?.cancel()
+        prefetchJob?.cancel()
+        prefetchJob = null
+        prefetchedAtMillis.clear()
         lastRequestedKey = null
     }
 }

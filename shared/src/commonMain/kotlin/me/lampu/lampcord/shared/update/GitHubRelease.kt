@@ -15,6 +15,7 @@ data class GitHubAsset(
 @Serializable
 data class GitHubRelease(
     @SerialName("tag_name") val tagName: String = "",
+    @SerialName("target_commitish") val targetCommitish: String? = null,
     val name: String? = null,
     val body: String? = null,
     val draft: Boolean = false,
@@ -24,12 +25,14 @@ data class GitHubRelease(
     val assets: List<GitHubAsset> = emptyList(),
 ) {
     val version: String get() = tagName.removePrefix("v")
+    val isRollingNightly: Boolean get() = tagName == "nightly"
+    val isNumericNightly: Boolean get() = tagName != "nightly" && "nightly." in tagName
 }
 
 internal fun List<GitHubRelease>.latestNightlyFor(target: UpdateTarget): GitHubRelease? =
     asSequence()
         .filter { !it.draft && it.prerelease }
-        .filter { release -> release.assets.any { target.matchesName(it) } }
+        .filter { release -> release.assets.any { target.matches(it) } }
         .mapNotNull { release ->
             SemanticVersion.parse(release.version)?.let { version -> release to version }
         }
@@ -37,7 +40,7 @@ internal fun List<GitHubRelease>.latestNightlyFor(target: UpdateTarget): GitHubR
         ?.first
 
 fun GitHubRelease.bestAsset(target: UpdateTarget): GitHubAsset? {
-    val candidates = assets.filter { target.matchesName(it) }
+    val candidates = assets.filter { target.matches(it) }
     if (candidates.isEmpty()) return null
     val installers = target.installerExtension
         ?.let { suffix -> candidates.filter { it.name.endsWith(suffix, ignoreCase = true) } }
@@ -65,7 +68,7 @@ fun GitHubRelease.assetVersion(asset: GitHubAsset, target: UpdateTarget): String
     return VERSION_IN_NAME.find(tail)?.groupValues?.get(1)
 }
 
-private val VERSION_IN_NAME = Regex("""(\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)""")
+private val VERSION_IN_NAME = Regex("""(\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z.-]+)?)""")
 
 private const val CHANGELOG_HEADING = "### what's new"
 
@@ -95,7 +98,8 @@ enum class UpdateTarget(val assetInfix: String?, val extension: String, val inst
     ANDROID("android", "apk"),
     LINUX("desktop-linux-x64", "AppImage"),
     WINDOWS("desktop-windows-x64", "zip", "-setup.exe"),
-    MACOS("desktop-macos", "dmg");
+    MACOS_ARM64("desktop-macos-arm64", "dmg"),
+    MACOS_X64("desktop-macos-x64", "dmg");
 
     fun matches(asset: GitHubAsset): Boolean {
         if (!matchesExtension(asset)) return false
@@ -110,10 +114,10 @@ enum class UpdateTarget(val assetInfix: String?, val extension: String, val inst
     }
 
     fun matchesExtension(asset: GitHubAsset): Boolean {
-        val infix = assetInfix ?: return false
+        if (assetInfix == null) return false
         if (BLOCKED_MARKERS.any { asset.name.contains(it, ignoreCase = true) }) return false
         return asset.name.endsWith(extension, ignoreCase = true) ||
-            asset.name.contains(infix, ignoreCase = true)
+            installerExtension?.let { asset.name.endsWith(it, ignoreCase = true) } == true
     }
 
     private companion object {

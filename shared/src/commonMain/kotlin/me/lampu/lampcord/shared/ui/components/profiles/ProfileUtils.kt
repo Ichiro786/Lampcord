@@ -1,6 +1,5 @@
 package me.lampu.lampcord.shared.ui.components.profiles
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -11,16 +10,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.vector.ImageVector
 import me.lampu.lampcord.shared.model.ProfileBadge
+import me.lampu.lampcord.shared.ui.components.BadgeEntry
+import me.lampu.lampcord.shared.ui.components.customBadgeIconModel
+import androidx.compose.runtime.collectAsState
 import me.lampu.lampcord.shared.ui.icons.IconsBrand
 import me.lampu.lampcord.shared.ui.icons.Icons
-import me.lampu.lampcord.shared.ui.components.AsyncImage
-import me.lampu.lampcord.shared.ui.components.ExpressiveTooltip
-import me.lampu.lampcord.shared.ui.components.tooltipText
-import me.lampu.lampcord.shared.utils.showToast
 import kotlin.math.abs
 import kotlin.math.pow
 import kotlin.math.roundToInt
-import me.lampu.lampcord.shared.ui.kit.clickableCursor
 
 data class ProfileTheme(
     val backgroundBrush: Brush,
@@ -36,65 +33,91 @@ data class ProfileTheme(
     val buttonTextColor: Color,
     val isCustom: Boolean = false,
     val customTextColor: Color? = null,
-    val themeColors: List<Color> = emptyList()
+    val themeColors: List<Color> = emptyList(),
+    val chipColor: Color = cardColor,
+    val chipTextColor: Color = contentColor,
+    val secondaryTextColor: Color = contentColor.copy(alpha = 0.75f),
 )
 
-@Composable
-fun UserBadges(userId: String, badges: List<ProfileBadge>, roleIds: Collection<String> = emptyList()) {
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.padding(vertical = 4.dp)
-    ) {
-        badges.forEach { badge ->
-            val iconUrl = "https://cdn.discordapp.com/badge-icons/${badge.icon}.png?size=64"
-            ExpressiveTooltip(
-                anchorPosition = TooltipAnchorPosition.Above,
-                maxWidth = 150,
-                content = tooltipText(badge.description),
-                anchor = {
-                    AsyncImage(
-                        model = iconUrl,
-                        contentDescription = badge.description,
-                        modifier = Modifier
-                            .size(22.dp)
-                            .clickableCursor { showToast(badge.description) }
-                    )
-                }
-            )
-        }
-        me.lampu.lampcord.shared.ui.components.CustomBadgesView(
-            userId = userId,
-            badgeSize = 22.dp,
-            spacing = 4.dp,
-            roleIds = roleIds
-        )
+private const val DISCORD_CDN = "https://cdn.discordapp.com"
+private val HEX_64 = Regex("^[0-9a-fA-F]{64}$")
+
+internal fun profileBadgeIconUrl(icon: String): String {
+    val raw = icon.trim().trimStart('/')
+    if (raw.startsWith("http://") || raw.startsWith("https://")) return raw
+    if (raw.startsWith("cdn.discordapp.com/")) return "https://$raw"
+    if (raw.startsWith("assets/content/") || raw.startsWith("badge-icons/")) return "$DISCORD_CDN/$raw"
+
+    val hash = raw.substringBefore('?').substringAfterLast('/').substringBeforeLast('.')
+    return if (HEX_64.matches(hash)) {
+        "$DISCORD_CDN/assets/content/$hash.svg"
+    } else {
+        "$DISCORD_CDN/badge-icons/$hash.png?size=64"
     }
 }
 
+private fun badgeLabel(badge: ProfileBadge): String =
+    badge.description.takeIf { it.isNotBlank() }
+        ?: badge.id.replace('_', ' ').replaceFirstChar { it.uppercaseChar() }
+
+@Composable
+fun UserBadges(
+    userId: String,
+    badges: List<ProfileBadge>,
+    roleIds: Collection<String> = emptyList(),
+    containerColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    contentColor: Color = MaterialTheme.colorScheme.onSurface,
+) {
+    val badgeStore: me.lampu.lampcord.shared.state.BadgeStore = org.koin.compose.koinInject()
+    val lampcordBadges by badgeStore.lampcordBadges.collectAsState()
+    val customBadges = remember(userId, roleIds, lampcordBadges) {
+        badgeStore.getUserBadges(userId, roleIds)
+    }
+    val entries = remember(badges, customBadges) {
+        badges.map { badge ->
+            BadgeEntry(
+                label = badgeLabel(badge),
+                iconModel = profileBadgeIconUrl(badge.icon),
+                link = badge.link
+            )
+        } + customBadges.mapNotNull { badge ->
+            badge.icon?.let { icon ->
+                BadgeEntry(label = badge.name, iconModel = customBadgeIconModel(icon))
+            }
+        }
+    }
+    if (entries.isEmpty()) return
+    me.lampu.lampcord.shared.ui.components.ConnectedBadgeStrip(
+        badges = entries,
+        containerColor = containerColor,
+        contentColor = contentColor
+    )
+}
+
+@Composable
 fun getConnectionIcon(type: String, name: String? = null): ImageVector {
     val normalizedType = type.lowercase()
-    if (normalizedType == "website" || normalizedType == "domain") return Icons.Rounded.Language
+    if (normalizedType == "website" || normalizedType == "domain") return Icons.Rounded.Language()
 
-    if (name != null && name.contains(".") && !name.contains(" ")) return Icons.Rounded.Language
+    if (name != null && name.contains(".") && !name.contains(" ")) return Icons.Rounded.Language()
 
     return when (normalizedType) {
-        "github" -> IconsBrand.Github
-        "spotify" -> IconsBrand.Spotify
-        "steam" -> IconsBrand.Steam
-        "twitch" -> IconsBrand.Twitch
-        "reddit" -> IconsBrand.Reddit
-        "twitter" -> IconsBrand.Twitter
-        "xbox" -> IconsBrand.Xbox
-        "playstation" -> IconsBrand.PlayStation
-        "youtube" -> IconsBrand.Youtube
-        "instagram" -> IconsBrand.Instagram
-        "telegram" -> IconsBrand.Telegram
-        "battlenet" -> IconsBrand.BuyMeACoffee
-        "facebook" -> Icons.Rounded.Public
-        "mastodon" -> Icons.Rounded.Public
-        "tiktok" -> Icons.Rounded.Public
-        else -> Icons.Rounded.Link
+        "github" -> IconsBrand.Github()
+        "spotify" -> IconsBrand.Spotify()
+        "steam" -> IconsBrand.Steam()
+        "twitch" -> IconsBrand.Twitch()
+        "reddit" -> IconsBrand.Reddit()
+        "twitter" -> IconsBrand.Twitter()
+        "xbox" -> IconsBrand.Xbox()
+        "playstation" -> IconsBrand.PlayStation()
+        "youtube" -> IconsBrand.Youtube()
+        "instagram" -> IconsBrand.Instagram()
+        "telegram" -> IconsBrand.Telegram()
+        "battlenet" -> IconsBrand.BuyMeACoffee()
+        "facebook" -> Icons.Rounded.Public()
+        "mastodon" -> Icons.Rounded.Public()
+        "tiktok" -> Icons.Rounded.Public()
+        else -> Icons.Rounded.Link()
     }
 }
 

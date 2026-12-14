@@ -7,6 +7,7 @@ import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import com.russhwolf.settings.Settings
 import com.russhwolf.settings.SharedPreferencesSettings
+import me.lampu.lampcord.shared.utils.Logging
 
 private var appContext: Context? = null
 
@@ -16,33 +17,32 @@ fun initSettings(context: Context) {
 
 actual fun createSettings(): Settings {
     val context = appContext ?: throw IllegalStateException("Settings not initialized with context")
+    val name = "lampcord_encrypted_settings"
 
-    val delegate = try {
-        openEncryptedPrefs(context)
-    } catch (e: Exception) {
-        // The file can't be decrypted (restored from another device, Keystore wiped or
-        // corrupted). Crashing in Application.onCreate is unrecoverable for the user, so start
-        // over with fresh settings; they'll simply need to sign in again.
-        android.util.Log.e("Settings", "Encrypted settings unreadable, resetting", e)
-        context.deleteSharedPreferences(PREFS_NAME)
-        openEncryptedPrefs(context)
-    }
-
-    return SharedPreferencesSettings(delegate)
-}
-
-private const val PREFS_NAME = "lampcord_encrypted_settings"
-
-private fun openEncryptedPrefs(context: Context): android.content.SharedPreferences {
-    val masterKey = MasterKey.Builder(context)
-        .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-        .build()
-
-    return EncryptedSharedPreferences.create(
+    fun open(masterKey: MasterKey) = EncryptedSharedPreferences.create(
         context,
-        PREFS_NAME,
+        name,
         masterKey,
         EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
         EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
     )
+
+    val masterKey = MasterKey.Builder(context)
+        .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+        .build()
+
+    val delegate = try {
+        open(masterKey)
+    } catch (e: Exception) {
+        Logging.e("Settings", "Failed to open encrypted settings, recreating store: ${e.message}")
+        runCatching {
+            context.deleteSharedPreferences(name)
+            val prefsDir = java.io.File(context.applicationInfo.dataDir, "shared_prefs")
+            java.io.File(prefsDir, "$name.xml").delete()
+            java.io.File(prefsDir, "$name.xml.bak").delete()
+        }
+        open(masterKey)
+    }
+
+    return SharedPreferencesSettings(delegate)
 }

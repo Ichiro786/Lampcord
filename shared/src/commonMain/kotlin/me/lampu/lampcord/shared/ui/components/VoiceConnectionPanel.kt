@@ -8,6 +8,7 @@ import org.jetbrains.compose.resources.stringResource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
+import me.lampu.lampcord.shared.ui.icons.Icon
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -35,40 +36,29 @@ fun VoiceConnectionPanel(voiceStore: VoiceStore = koinInject(), userStore: UserS
                 Text(status, style = MaterialTheme.typography.labelSmall, maxLines = 2)
             }
             IconButton(onClick = { showVerification = true }, enabled = secure) {
-                Icon(Icons.Filled.Lock, "Verify DAVE encryption", tint = if (secure) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                Icon(Icons.Filled.Lock(), "Verify DAVE encryption", tint = if (secure) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
             }
             IconButton(onClick = voiceStore::toggleVoiceMute) {
-                Icon(if (voiceStore.selfMuted) Icons.Filled.MicOff else Icons.Filled.Mic, if (voiceStore.selfMuted) "Unmute microphone" else "Mute microphone")
+                Icon(if (voiceStore.selfMuted) Icons.Filled.MicOff() else Icons.Filled.Mic(), if (voiceStore.selfMuted) "Unmute microphone" else "Mute microphone")
             }
             IconButton(onClick = voiceStore::toggleVoiceDeaf) {
-                Icon(if (voiceStore.selfDeafened) Icons.Filled.HeadsetOff else Icons.Filled.Headphones, if (voiceStore.selfDeafened) "Undeafen" else "Deafen")
+                Icon(if (voiceStore.selfDeafened) Icons.Filled.HeadsetOff() else Icons.Filled.Headphones(), if (voiceStore.selfDeafened) "Undeafen" else "Deafen")
             }
             IconButton(onClick = { showScreenshareDialog = true }) {
-                Icon(Icons.Filled.ScreenShare, "Share your screen")
+                Icon(Icons.Filled.ScreenShare(), "Share your screen")
             }
             if (getPlatformName() == "android") {
                 IconButton(onClick = voiceStore::toggleSpeaker) {
-                    Icon(Icons.AutoMirrored.Filled.VolumeUp, if (voiceStore.speakerEnabled) "Use headset or earpiece" else "Use speaker",
+                    Icon(Icons.AutoMirrored.Filled.VolumeUp(), if (voiceStore.speakerEnabled) "Use headset or earpiece" else "Use speaker",
                         tint = if (voiceStore.speakerEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
             IconButton(onClick = { voiceStore.disconnectFromVoice() }) {
-                Icon(Icons.AutoMirrored.Filled.Logout, "End call", tint = MaterialTheme.colorScheme.error)
+                Icon(Icons.AutoMirrored.Filled.Logout(), "End call", tint = MaterialTheme.colorScheme.error)
             }
         }
     }
-    if (showVerification) AlertDialog(
-        onDismissRequest = { showVerification = false },
-        title = { Text("DAVE encryption") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Compare this MLS epoch authenticator with the other participants over a trusted channel. It changes when the encryption group changes.")
-                SelectionContainer { Text(voiceStore.connection.verificationCode.ifEmpty { "Waiting for a new encrypted epoch" }, style = MaterialTheme.typography.bodySmall) }
-                Text("Keys are ephemeral for this call. Matching codes verify the group; they do not establish someone's real-world identity.", style = MaterialTheme.typography.bodySmall)
-            }
-        },
-        confirmButton = { TextButton(onClick = { showVerification = false }) { Text(stringResource(Res.string.close)) } }
-    )
+    if (showVerification) DaveVerificationDialog(voiceStore) { showVerification = false }
     if (showScreenshareDialog) AlertDialog(
         onDismissRequest = { showScreenshareDialog = false },
         title = { Text("Screensharing & Viewing") },
@@ -86,9 +76,9 @@ fun VoiceConnectionPanel(voiceStore: VoiceStore = koinInject(), userStore: UserS
 fun VoiceCallButton(channel: Channel, voiceStore: VoiceStore = koinInject()) {
     val join = rememberVoiceJoin(voiceStore)
     LaunchedEffect(channel.id) { voiceStore.requestCall(channel) }
-    if (channel.type == 1 || channel.type == 3) {
-        IconButton(onClick = { join(channel, channel.id !in voiceStore.calls) }, enabled = voiceStore.activeChannel?.id != channel.id) {
-            Icon(Icons.Filled.Call, if (channel.id in voiceStore.calls) "Join call" else "Start voice call")
+    if ((channel.type == 1 || channel.type == 3) && voiceStore.activeChannel?.id != channel.id) {
+        IconButton(onClick = { join(channel, channel.id !in voiceStore.calls) }) {
+            Icon(Icons.Filled.Call(), if (channel.id in voiceStore.calls) "Join call" else "Start voice call")
         }
     }
 }
@@ -114,6 +104,22 @@ fun VoiceCallDialogs(voiceStore: VoiceStore = koinInject(), guildStore: GuildSto
             confirmButton = { TextButton(onClick = { voiceStore.error = null }) { Text(stringResource(Res.string.close)) } }
         )
     }
+}
+
+@Composable
+internal fun DaveVerificationDialog(voiceStore: VoiceStore, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("DAVE encryption") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Compare this MLS epoch authenticator with the other participants over a trusted channel. It changes when the encryption group changes.")
+                SelectionContainer { Text(voiceStore.connection.verificationCode.ifEmpty { "Waiting for a new encrypted epoch" }, style = MaterialTheme.typography.bodySmall) }
+                Text("Keys are ephemeral for this call. Matching codes verify the group; they do not establish someone's real-world identity.", style = MaterialTheme.typography.bodySmall)
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(Res.string.close)) } }
+    )
 }
 
 internal fun voiceStatusText(voiceStore: VoiceStore): String {

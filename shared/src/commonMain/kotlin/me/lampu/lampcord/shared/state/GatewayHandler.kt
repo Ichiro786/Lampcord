@@ -5,6 +5,7 @@ import kotlinx.serialization.json.*
 import me.lampu.lampcord.shared.gateway.GatewayManager
 import me.lampu.lampcord.shared.model.*
 import me.lampu.lampcord.shared.settings.Settings
+import me.lampu.lampcord.shared.utils.Logging
 
 class GatewayHandler(
     private val json: Json,
@@ -32,12 +33,16 @@ class GatewayHandler(
     /** Draws the cached READY while the gateway connects. Returns true if it was applied. */
     fun applySnapshot(data: JsonElement): Boolean {
         if (liveReadyApplied) return false
-        me.lampu.lampcord.shared.utils.Logging.i("GatewayHandler", "Applying startup snapshot")
+        Logging.i("GatewayHandler", "Applying startup snapshot")
         handleReady(GatewayPayload(op = 0, d = data, t = "READY"))
         return true
     }
 
     fun handleGatewayEvent(payload: GatewayPayload) {
+        if (RustCoreMode.enabled) {
+            Logging.d("GatewayHandler", "RustCoreMode enabled; ignoring Kotlin gateway event ${payload.t}")
+            return
+        }
         when (payload.t) {
             "READY" -> {
                 handleReady(payload)
@@ -90,7 +95,7 @@ class GatewayHandler(
             }
             presenceStore.applyPresences(updates)
         }.onFailure {
-            me.lampu.lampcord.shared.utils.Logging.e("GatewayHandler", "Failed to process READY_SUPPLEMENTAL", it)
+            Logging.e("GatewayHandler", "Failed to process READY_SUPPLEMENTAL", it)
         }
     }
 
@@ -108,20 +113,39 @@ class GatewayHandler(
                 }
             }
 
+            // Mark the session usable before decoding optional READY fields. If any
+            // optional field fails to decode, the client must not stay stuck in the
+            // "connecting" state with an undrained outgoing message queue.
+            navigationStore.isConnected = true
+            navigationStore.isConnecting = false
+            messageStore.handleConnected()
+
             try {
                 val ready = json.decodeFromJsonElement<ReadyPayload>(data)
                 
                 if (ready.user_settings != null && ready.user_settings is JsonObject) {
                     val settings = json.decodeFromJsonElement<UserSettings>(ready.user_settings)
                     settingsStore.userSettings = settings
+                    // READY is an ingestion path too; do not bypass appearance sync.
+                    settingsStore.applyDiscordAppearance(settings.theme)
+                }
+
+                val protoFolders = ready.user_settings_proto?.let { decodeGuildFoldersProto(it) }
+                if (protoFolders != null && (protoFolders.folders.isNotEmpty() || protoFolders.positions.isNotEmpty())) {
+                    val current = settingsStore.userSettings
+                    settingsStore.userSettings = (current ?: UserSettings()).copy(
+                        guild_folders = protoFolders.folders,
+                        guild_positions = protoFolders.positions.map { kotlinx.serialization.json.JsonPrimitive(it) }
+                    )
                 }
                 
                 userGuildSettingsStore.handleReady(ready)
                 
                 val settings = settingsStore.userSettings
-                val guildOrder = settings?.guild_folders?.flatMap { folder ->
-                    folder.guild_ids.mapNotNull { it.jsonPrimitive.contentOrNull }
-                }?.takeIf { it.isNotEmpty() }
+                val guildOrder = protoFolders?.positions?.takeIf { it.isNotEmpty() }
+                    ?: settings?.guild_folders?.flatMap { folder ->
+                        folder.guild_ids.mapNotNull { it.jsonPrimitive.contentOrNull }
+                    }?.takeIf { it.isNotEmpty() }
                     ?: settings?.guild_positions?.mapNotNull { it.jsonPrimitive.contentOrNull ?: it.toString() }
                     ?: emptyList()
                 
@@ -158,10 +182,6 @@ class GatewayHandler(
                 ready.relationships?.let { relationshipStore.handleReady(it) }
 
                 voiceStore.handleReady(data.jsonObject)
-                
-                navigationStore.isConnected = true
-                navigationStore.isConnecting = false
-                messageStore.handleConnected()
 
                 if (navigationStore.selectedGuild == null && navigationStore.selectedChannel == null && !navigationStore.isFriendsSelected) {
                     navigationStore.restoreLastState { gatewayManager.sendSubscription(it) }
@@ -173,7 +193,7 @@ class GatewayHandler(
             } catch (e: Exception) {
                 // A schema change in READY used to be swallowed here, leaving the app stuck on
                 // "Connecting" forever with nothing in the logs.
-                me.lampu.lampcord.shared.utils.Logging.e("GatewayHandler", "Failed to process READY", e)
+                Logging.e("GatewayHandler", "Failed to process READY", e)
                 navigationStore.isConnected = true
                 navigationStore.isConnecting = false
             }

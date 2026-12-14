@@ -43,6 +43,8 @@ expect fun checkInternalFileExists(name: String): Boolean
 
 expect fun deleteInternalFile(name: String): Boolean
 
+expect fun deleteInternalDirectory(name: String): Boolean
+
 expect fun getInternalFilePath(name: String): String
 
 expect fun showToast(text: String)
@@ -50,6 +52,9 @@ expect fun showToast(text: String)
 expect fun restartApp()
 
 expect fun isEmbeddedWebViewAvailable(): Boolean
+
+/** Platform-specific WebView hardening needed before the CAPTCHA page is loaded. */
+expect fun configureCaptchaWebView(native: Any)
 
 @Composable
 expect fun RequestMediaPermissions(onResult: (Boolean) -> Unit)

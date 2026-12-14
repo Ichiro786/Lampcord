@@ -22,8 +22,10 @@ expect fun ContextMenu(
 
 data class ContextMenuItem(
     val label: String,
-    val icon: ImageVector? = null,
+    val icon: (@Composable () -> ImageVector)? = null,
     val color: Color? = null,
     val onClick: () -> Unit,
-    val group: String? = null
+    val group: String? = null,
+    val description: String? = null,
+    val leadingContent: (@Composable () -> Unit)? = null
 )

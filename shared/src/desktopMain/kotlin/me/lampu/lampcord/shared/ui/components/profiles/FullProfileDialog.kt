@@ -39,6 +39,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import me.lampu.lampcord.shared.model.ProfileCollectibles
+import me.lampu.lampcord.shared.settings.Settings
 import me.lampu.lampcord.shared.model.UserProfile
 import me.lampu.lampcord.shared.state.ClientProfileStore
 import me.lampu.lampcord.shared.state.GuildStore
@@ -104,6 +105,7 @@ fun FullProfileDialog(
                 )
         )
 
+        MaterialTheme(colorScheme = resolved.colorScheme) {
         Box(
             modifier = Modifier.align(Alignment.Center)
         ) {
@@ -115,8 +117,8 @@ fun FullProfileDialog(
                         end = PANEL_MARGIN_H,
                         bottom = PANEL_MARGIN_V
                     )
-                    .widthIn(max = 1240.dp)
-                    .fillMaxWidth(0.95f)
+                    .widthIn(max = 1080.dp)
+                    .fillMaxWidth(0.88f)
                     .heightIn(max = 880.dp)
                     .fillMaxHeight(0.9f)
             ) {
@@ -152,7 +154,7 @@ fun FullProfileDialog(
                         ) {
                             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                 Icon(
-                                    imageVector = Icons.Filled.Close,
+                                    imageVector = Icons.Filled.Close(),
                                     contentDescription = "Close",
                                     modifier = Modifier.size(20.dp)
                                 )
@@ -193,6 +195,7 @@ fun FullProfileDialog(
                                     customProfileOverride = customProfile,
                                     scrollState = scrollState,
                                     showMutualsInConnections = false,
+                                    showActivity = false,
                                     onDismiss = onDismiss
                                 )
                                 VerticalScrollbar(
@@ -206,7 +209,7 @@ fun FullProfileDialog(
                             }
                         }
 
-                        frameProduct?.let { product ->
+                        if (Settings.shared.showProfileFrames) frameProduct?.let { product ->
                             ProfileFrameOverlay(
                                 product = product,
                                 modifier = Modifier.matchParentSize(),
@@ -225,6 +228,7 @@ fun FullProfileDialog(
                     ) {
                         FullProfileDetails(
                             profile = profile,
+                            theme = resolved.theme,
                             topShape = RoundedCornerShape(PANEL_CORNER),
                             onOpenProfile = { userId -> profileStore.showProfile(userId) },
                             onOpenGuild = { guildId ->
@@ -239,6 +243,7 @@ fun FullProfileDialog(
                 }
             }
 
+        }
         }
     }
 }

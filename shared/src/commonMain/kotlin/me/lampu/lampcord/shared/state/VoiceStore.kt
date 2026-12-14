@@ -11,6 +11,8 @@ import me.lampu.lampcord.shared.model.*
 import me.lampu.lampcord.shared.voice.notifyIncomingCall
 import me.lampu.lampcord.shared.voice.startVoiceSession
 import me.lampu.lampcord.shared.voice.stopVoiceSession
+import me.lampu.lampcord.shared.sounds.AppSound
+import me.lampu.lampcord.shared.sounds.playAppSound
 
 class VoiceStore(
     private val gatewayManager: GatewayManager,
@@ -20,7 +22,8 @@ class VoiceStore(
     private val guildStore: GuildStore,
     private val settingsStore: SettingsStore,
     private val json: Json,
-    private val scope: CoroutineScope
+    private val scope: CoroutineScope,
+    private val readStateStore: ReadStateStore
 ) : GatewayEventHandler {
     override val supportedEvents = setOf("VOICE_STATE_UPDATE", "VOICE_SERVER_UPDATE", "CALL_CREATE", "CALL_UPDATE", "CALL_DELETE", "READY_SUPPLEMENTAL", "GUILD_CREATE", "GUILD_DELETE",
         "STREAM_CREATE", "STREAM_SERVER_UPDATE", "STREAM_UPDATE", "STREAM_DELETE")
@@ -153,6 +156,7 @@ class VoiceStore(
             return
         }
         activeChannel = channel
+        readStateStore.setVoiceChannel(channel.id)
         currentVoiceState = null
         server = null
         connectedServer = null
@@ -189,6 +193,7 @@ class VoiceStore(
         stopStreamLocal()
         activeChannel?.let { channel -> userStore.currentUser.value?.id?.let { voiceStates[channel.guild_id ?: "@me"]?.remove(it) } }
         activeChannel = null
+        readStateStore.setVoiceChannel(null)
         currentVoiceState = null
         server = null
         connectedServer = null
@@ -253,7 +258,7 @@ class VoiceStore(
                 } else connectGateway()
             }
             "CALL_CREATE", "CALL_UPDATE" -> {
-                val id = value.getValue("channel_id").jsonPrimitive.content
+                val id = value["channel_id"]?.jsonPrimitive?.contentOrNull ?: return
                 val ringing = value["ringing"]?.jsonArray?.map { it.jsonPrimitive.content } ?: calls[id].orEmpty()
                 calls[id] = ringing
                 value["voice_states"]?.jsonArray?.forEach { stateUpdate(json.decodeFromJsonElement(it), snapshot = true) }
@@ -262,7 +267,7 @@ class VoiceStore(
                 else if (incomingChannelId == id) incomingChannelId = null
             }
             "CALL_DELETE" -> {
-                val id = value.getValue("channel_id").jsonPrimitive.content
+                val id = value["channel_id"]?.jsonPrimitive?.contentOrNull ?: return
                 calls.remove(id)
                 if (incomingChannelId == id) incomingChannelId = null
                 voiceStates["@me"]?.entries?.filter { it.value.channel_id == id }?.forEach { voiceStates["@me"]?.remove(it.key) }
@@ -277,7 +282,7 @@ class VoiceStore(
             "STREAM_SERVER_UPDATE" -> {
                 if (value["stream_key"]?.jsonPrimitive?.content != watchedStream) return
                 val endpoint = value["endpoint"]?.jsonPrimitive?.contentOrNull ?: return
-                streamServer = endpoint to value.getValue("token").jsonPrimitive.content
+                streamServer = endpoint to (value["token"]?.jsonPrimitive?.contentOrNull ?: return)
                 connectStream()
             }
             "STREAM_DELETE" -> {
@@ -289,7 +294,7 @@ class VoiceStore(
             "READY_SUPPLEMENTAL" -> seedGuilds(value)
             "GUILD_CREATE" -> seedGuild(value)
             "GUILD_DELETE" -> {
-                val id = value.getValue("id").jsonPrimitive.content
+                val id = value["id"]?.jsonPrimitive?.contentOrNull ?: return
                 voiceStates.remove(id)
                 if (activeChannel?.guild_id == id) disconnectFromVoice()
             }
@@ -330,10 +335,11 @@ class VoiceStore(
             return
         }
         if (state.channel_id != desired.id) {
-            if (previous == null) return
-
+            // A move can arrive before the first self state was captured (e.g. when
+            // the READY snapshot omitted self); still follow it instead of dropping it.
             val moved = guildStore.allGuildChannels.value[state.channel_id] ?: Channel(state.channel_id, 2, state.guild_id)
             activeChannel = moved
+            readStateStore.setVoiceChannel(moved.id)
             stopStreamLocal()
             connectedServer = null
             voiceGatewayManager.disconnect()

@@ -1,13 +1,17 @@
 package me.lampu.lampcord.shared.ui.components
 
+import me.lampu.lampcord.shared.settings.Settings
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
+import me.lampu.lampcord.shared.ui.icons.Icon
 import androidx.compose.runtime.*
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -15,6 +19,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
@@ -22,6 +27,7 @@ import androidx.compose.ui.unit.sp
 import me.lampu.lampcord.shared.model.Channel
 import me.lampu.lampcord.shared.api.CdnUrls
 import me.lampu.lampcord.shared.state.*
+import me.lampu.lampcord.shared.state.DmCategoriesStore
 import me.lampu.lampcord.shared.ui.LocalCurrentUser
 import me.lampu.lampcord.shared.ui.icons.Icons
 import me.lampu.lampcord.shared.utils.getPlatformName
@@ -35,6 +41,7 @@ import me.lampu.lampcord.shared.ui.kit.handCursor
 @Composable
 fun DMItem(
     channel: Channel,
+    dmCategoryId: String? = null,
     navigationStore: NavigationStore = koinInject(),
     userStore: UserStore = koinInject(),
     settingsStore: SettingsStore = koinInject(),
@@ -42,12 +49,16 @@ fun DMItem(
     userGuildSettingsStore: UserGuildSettingsStore = koinInject(),
     guildStore: GuildStore = koinInject(),
     readStateStore: ReadStateStore = koinInject(),
-    profileStore: ProfileStore = koinInject()
+    profileStore: ProfileStore = koinInject(),
+    dmCategoriesStore: DmCategoriesStore = koinInject()
 ) {
     val isSelected = navigationStore.selectedChannel?.id == channel.id
     val readState by remember(channel.id) {
         readStateStore.readStates.map { it[channel.id] }.distinctUntilChanged()
     }.collectAsState(initial = readStateStore.readStates.value[channel.id])
+    val unread by remember(channel, readState) {
+        androidx.compose.runtime.derivedStateOf { readStateStore.isUnread(channel) }
+    }
     
     val isGroupDm = channel.type == 3
     val currentUser = LocalCurrentUser.current
@@ -105,39 +116,59 @@ fun DMItem(
     val mentionCount = remember(channel.id, readState) { readStateStore.getMentionCount(channel.id) }
 
     val errorColor = MaterialTheme.colorScheme.error
-    val contextMenuItems = remember(channel, isGroupDm, userSettings, isMuted, recipient, errorColor) {
+    val contextMenuItems = remember(channel, isGroupDm, userSettings, isMuted, recipient, errorColor, dmCategoryId, dmCategoriesStore.categories.toList()) {
         val items = mutableListOf<ContextMenuItem>()
-        items.add(ContextMenuItem(if (isMuted) "Unmute" else "Mute", if (isMuted) Icons.Filled.Notifications else Icons.AutoMirrored.Filled.VolumeOff, onClick = {
+        items.add(ContextMenuItem(if (isMuted) "Unmute" else "Mute", { if (isMuted) Icons.Filled.Notifications() else Icons.AutoMirrored.Filled.VolumeOff() }, onClick = {
             guildStore.toggleMuteChannel("@me", channel.id)
         }, group = "Primary"))
-        items.add(ContextMenuItem("Mark as Read", Icons.Filled.Check, onClick = {
-            scope.launch {
-                readStateStore.mostRecentMessageId(channel)?.let { readStateStore.ackMessage(channel.id, it) }
-            }
+        items.add(ContextMenuItem("Mark as Read", { Icons.Filled.Check() }, onClick = {
+            readStateStore.markChannelRead(channel.id)
         }, group = "Primary"))
-        items.add(ContextMenuItem("Pinned Messages", Icons.Filled.PushPin, onClick = {
+        items.add(ContextMenuItem("Pinned Messages", { Icons.Filled.PushPin() }, onClick = {
             navigationStore.isPinsVisible = true
         }, group = "Primary"))
+        items.add(
+            ContextMenuItem(
+                if (channel.isPinned()) "Unpin DM" else "Pin DM",
+                { Icons.Filled.PushPin() },
+                onClick = { navigationStore.setDmPinned(channel.id, !channel.isPinned()) },
+                group = "Primary"
+            )
+        )
         if (!isGroupDm && recipient != null) {
-            items.add(ContextMenuItem("Profile", Icons.Filled.AccountCircle, onClick = { profileStore.showProfile(recipient.id) }, group = "Primary"))
+            items.add(ContextMenuItem("Profile", { Icons.Filled.AccountCircle() }, onClick = { profileStore.showProfile(recipient.id) }, group = "Primary"))
         }
-        items.add(ContextMenuItem(if (isGroupDm) "Leave Group" else "Close DM", Icons.Filled.Close, onClick = {
+        if (dmCategoryId != null) {
+            items.add(ContextMenuItem("Remove from category", { Icons.Filled.Folder() }, onClick = {
+                dmCategoriesStore.removeChannelFromCategory(dmCategoryId, channel.id)
+            }, group = "Category"))
+        }
+        dmCategoriesStore.categories.filter { it.id != dmCategoryId }.forEach { category ->
+            items.add(ContextMenuItem("Move to ${category.name}", { Icons.Filled.Folder() }, onClick = {
+                dmCategoriesStore.addChannelToCategory(category.id, channel.id)
+            }, group = "Category"))
+        }
+        items.add(ContextMenuItem("New category", { Icons.Filled.Add() }, onClick = {
+            val base = channel.name?.takeIf { it.isNotBlank() } ?: recipient?.global_name ?: recipient?.username ?: "DM Category"
+            dmCategoriesStore.addCategory(base, channel.id)
+        }, group = "Category"))
+        items.add(ContextMenuItem(if (isGroupDm) "Leave Group" else "Close DM", { Icons.Filled.Close() }, onClick = {
             navigationStore.closeDm(channel.id)
         }, color = errorColor, group = "Destructive"))
 
         if (userSettings?.developer_mode == true) {
-            items.add(ContextMenuItem("Copy ID", Icons.Filled.Dns, onClick = { setClipboardText(channel.id) }, group = "Developer"))
+            items.add(ContextMenuItem("Copy ID", { Icons.Filled.Dns() }, onClick = { setClipboardText(channel.id) }, group = "Developer"))
         }
 
         items
     }
     
-    val nameplate = recipient?.collectibles?.nameplate
+    val nameplate = if (Settings.shared.showNameplates) recipient?.collectibles?.nameplate else null
 
     val itemHeight = when (settingsStore.messageSpacingMode) {
-        me.lampu.lampcord.shared.settings.MessageSpacingMode.COMPACT -> 38.dp
-        me.lampu.lampcord.shared.settings.MessageSpacingMode.DEFAULT -> 48.dp
-        me.lampu.lampcord.shared.settings.MessageSpacingMode.SPACIOUS -> 56.dp
+        me.lampu.lampcord.shared.settings.MessageSpacingMode.COMPACT -> 44.dp
+        me.lampu.lampcord.shared.settings.MessageSpacingMode.DEFAULT -> 53.dp
+        me.lampu.lampcord.shared.settings.MessageSpacingMode.SPACIOUS -> 60.dp
     }
 
     val haptic = LocalHapticFeedback.current
@@ -168,12 +199,13 @@ fun DMItem(
                 ),
             onClick = {
                 navigationStore.selectChannel(channel, explicitlySelected = true)
-                haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
             },
-            color = if (isSelected) 
-                MaterialTheme.colorScheme.surfaceVariant 
-            else Color.Transparent,
-            shape = MaterialTheme.shapes.small
+            color = when {
+                isSelected -> MaterialTheme.colorScheme.secondaryContainer
+                isHovered -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.55f)
+                else -> Color.Transparent
+            },
+            shape = RoundedCornerShape(50)
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
                 if (nameplate != null && (isHovered || isSelected)) {
@@ -188,10 +220,28 @@ fun DMItem(
                     )
                 }
 
+                val showUnread = unread && !isSelected
+                val showUnreadDot = unread && !isSelected && mentionCount == 0 && !isMuted
+                if (showUnreadDot) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .offset(x = (-4).dp)
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.onSurface)
+                    )
+                }
                 Row(
                     modifier = Modifier.padding(horizontal = 8.dp).fillMaxSize(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    val nameColor = when {
+                        isSelected -> MaterialTheme.colorScheme.onSecondaryContainer
+                        showUnread -> MaterialTheme.colorScheme.onSurface
+                        isHovered -> MaterialTheme.colorScheme.onSurface
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    }
                     Box(modifier = Modifier.size(32.dp)) {
                         if (isGroupDm) {
                             if (avatarUrl != null) {
@@ -210,7 +260,7 @@ fun DMItem(
                                 ) {
                                     Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
                                         Icon(
-                                            imageVector = Icons.Rounded.Groups,
+                                            imageVector = Icons.Rounded.Groups(),
                                             contentDescription = null,
                                             tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                             modifier = Modifier.size(20.dp)
@@ -221,24 +271,26 @@ fun DMItem(
                         } else {
                             AvatarWithDecoration(
                                 avatarUrl = avatarUrl,
-                                decorationData = recipient?.avatar_decoration_data ?: recipient?.collectibles?.avatar_decoration,
+                                decorationData = if (Settings.shared.showAvatarDecorations) recipient?.avatar_decoration_data ?: recipient?.collectibles?.avatar_decoration else null,
                                 size = 32.dp,
                                 status = status,
                                 isHovered = isHovered
                             )
                         }
                     }
-                    Spacer(modifier = Modifier.width(12.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    val showUnread = unread && !isSelected
                     UsernameView(
                         name = name,
-                        style = if (!isGroupDm) recipient?.display_name_styles else null,
-                        baseStyle = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        style = if (!isGroupDm && Settings.shared.showDisplayNameStyles) recipient?.display_name_styles else null,
+                        baseStyle = if (showUnread) MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
+                        else MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                        color = nameColor,
                         maxLines = 1,
-                        overflow = TextOverflow.Clip,
+                        overflow = TextOverflow.Ellipsis,
                         ignoreEffects = !isHovered,
                         ignoreColors = !isHovered,
-                        modifier = Modifier
+                        modifier = Modifier.weight(1f, fill = false)
                     )
                     if (!isGroupDm) {
                         recipient?.primary_guild?.let {
@@ -250,8 +302,18 @@ fun DMItem(
                         }
                     }
 
+                    if (channel.isPinned()) {
+                        Spacer(Modifier.width(4.dp))
+                        Icon(
+                            imageVector = Icons.Filled.PushPin(),
+                            contentDescription = "Pinned",
+                            modifier = Modifier.size(14.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
                     if (mentionCount > 0) {
-                        Spacer(Modifier.weight(1f))
+                        Spacer(Modifier.width(8.dp))
                         Surface(
                             color = MaterialTheme.colorScheme.error,
                             shape = CircleShape,
@@ -259,7 +321,7 @@ fun DMItem(
                         ) {
                             Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 4.dp)) {
                                 Text(
-                                    text = mentionCount.toString(),
+                                    text = if (mentionCount > 99) "99+" else mentionCount.toString(),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onError,
                                     fontWeight = FontWeight.Bold,

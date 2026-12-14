@@ -23,15 +23,15 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
+import me.lampu.lampcord.shared.ui.icons.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.InputChip
 import androidx.compose.material3.InputChipDefaults
@@ -52,6 +52,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -85,6 +86,8 @@ import me.lampu.lampcord.shared.state.canonicalSearchKey
 import me.lampu.lampcord.shared.state.parseSearchQuery
 import me.lampu.lampcord.shared.state.searchFilterDef
 import me.lampu.lampcord.shared.ui.components.AsyncImage
+import me.lampu.lampcord.shared.ui.components.ContextMenuItem
+import me.lampu.lampcord.shared.ui.components.ContextMenuDropdownContent
 import me.lampu.lampcord.shared.ui.icons.Icons
 import org.jetbrains.compose.resources.stringResource
 import kotlin.time.Instant
@@ -98,19 +101,20 @@ data class SearchSuggestion(
     val title: String,
     val subtitle: String?,
     val avatar: String?,
-    val icon: ImageVector?,
+    val icon: (@Composable () -> ImageVector)?,
     val onPick: () -> Unit,
 )
 
+@Composable
 fun searchFilterIcon(key: String): ImageVector = when (key) {
-    "from" -> Icons.Filled.Person
-    "mentions" -> Icons.Rounded.AlternateEmail
-    "in" -> Icons.Filled.Tag
-    "has" -> Icons.Filled.Link
-    "exclude" -> Icons.Filled.Remove
-    "authortype" -> Icons.Filled.Person
-    "sort" -> Icons.AutoMirrored.Filled.List
-    else -> Icons.Filled.History
+    "from" -> Icons.Filled.Person()
+    "mentions" -> Icons.Rounded.AlternateEmail()
+    "in" -> Icons.Filled.Tag()
+    "has" -> Icons.Filled.Link()
+    "exclude" -> Icons.Filled.Remove()
+    "authortype" -> Icons.Filled.Person()
+    "sort" -> Icons.AutoMirrored.Filled.List()
+    else -> Icons.Filled.History()
 }
 
 class SearchInputState(
@@ -296,7 +300,7 @@ class SearchInputState(
                         title = choice,
                         subtitle = def.label,
                         avatar = null,
-                        icon = searchFilterIcon(key),
+                        icon = { searchFilterIcon(key) },
                         onPick = { pickChip(key, choice) }
                     )
                 }
@@ -415,8 +419,9 @@ fun SearchInputBar(
                 .padding(start = 16.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(
-                imageVector = Icons.Filled.Search,
+            me.lampu.lampcord.shared.ui.icons.PackIcon(
+                assetName = "MagnifyingGlassIcon",
+                fallback = Icons.Filled.Search(),
                 contentDescription = null,
                 modifier = Modifier.size(24.dp),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant
@@ -502,8 +507,8 @@ fun SearchInputBar(
 
 @Composable
 private fun SearchChipView(chip: SearchChip, selected: Boolean, onRemove: () -> Unit, onClick: () -> Unit) {
-    val containerColor = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainer
-    val contentColor = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+    val containerColor = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh
+    val contentColor = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface
     InputChip(
         selected = selected,
         onClick = onClick,
@@ -515,19 +520,28 @@ private fun SearchChipView(chip: SearchChip, selected: Boolean, onRemove: () -> 
                 style = MaterialTheme.typography.labelLarge
             )
         },
-        modifier = Modifier.heightIn(min = 36.dp),
-        shape = MaterialTheme.shapes.medium,
+        trailingIcon = {
+            Icon(
+                Icons.Filled.Close(),
+                contentDescription = null,
+                modifier = Modifier.size(16.dp).clickable(onClick = onRemove)
+            )
+        },
+        modifier = Modifier.heightIn(min = 32.dp),
+        shape = CircleShape,
         border = InputChipDefaults.inputChipBorder(
             enabled = true,
             selected = selected,
-            borderColor = if (selected) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
-            selectedBorderColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.8f)
+            borderColor = Color.Transparent,
+            selectedBorderColor = Color.Transparent
         ),
         colors = InputChipDefaults.inputChipColors(
             containerColor = containerColor,
             labelColor = contentColor,
             selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-            selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer
+            selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer,
+            trailingIconColor = contentColor,
+            selectedTrailingIconColor = contentColor
         )
     )
 }
@@ -538,7 +552,7 @@ fun SearchFilterButton(state: SearchInputState, modifier: Modifier = Modifier) {
     Box(modifier = modifier) {
         IconButton(onClick = { showMenu = true }) {
             Icon(
-                imageVector = Icons.Rounded.Tune,
+                imageVector = Icons.Rounded.Tune(),
                 contentDescription = stringResource(Res.string.search_filter_menu_title)
             )
         }
@@ -555,7 +569,7 @@ fun SearchClearButton(state: SearchInputState, modifier: Modifier = Modifier) {
     if (state.typedText.isNotEmpty() || state.chips.isNotEmpty()) {
         IconButton(onClick = { state.clearAll() }, modifier = modifier) {
             Icon(
-                imageVector = Icons.Filled.Close,
+                imageVector = Icons.Filled.Close(),
                 contentDescription = stringResource(Res.string.lampcord_settings_clear),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -613,7 +627,7 @@ private fun SuggestionLeading(suggestion: SearchSuggestion) {
         )
     } else if (icon != null) {
         Icon(
-            imageVector = icon,
+            imageVector = icon(),
             contentDescription = null,
             modifier = Modifier.size(24.dp),
             tint = MaterialTheme.colorScheme.onSurfaceVariant
@@ -662,28 +676,37 @@ fun SearchFilterMenu(
     onDismiss: () -> Unit,
     onPick: (SearchFilterDef) -> Unit,
 ) {
-    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
-        Text(
-            text = stringResource(Res.string.search_filter_menu_title),
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+    val items = SEARCH_FILTER_DEFS.map { def ->
+        ContextMenuItem(
+            label = def.label,
+            icon = { searchFilterIcon(def.key) },
+            onClick = {
+                onDismiss()
+                onPick(def)
+            },
+            group = "Filters"
         )
-        SEARCH_FILTER_DEFS.forEach { def ->
-            DropdownMenuItem(
-                text = { Text(def.label) },
-                leadingIcon = {
-                    Icon(
-                        imageVector = searchFilterIcon(def.key),
-                        contentDescription = null,
-                        modifier = Modifier.size(20.dp)
-                    )
-                },
-                onClick = {
-                    onDismiss()
-                    onPick(def)
-                }
-            )
-        }
+    }
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(28.dp),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        shadowElevation = 8.dp,
+        tonalElevation = 0.dp,
+        modifier = Modifier.widthIn(min = 220.dp, max = 380.dp)
+    ) {
+        ContextMenuDropdownContent(
+            items = items,
+            header = {
+                Text(
+                    text = stringResource(Res.string.search_filter_menu_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            },
+            reactions = null,
+            onDismiss = onDismiss
+        )
     }
 }

@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+
 package me.lampu.lampcord.shared.ui.settings
 
 import me.lampu.lampcord.shared.generated.resources.Res
@@ -17,6 +19,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
+import me.lampu.lampcord.shared.ui.icons.Icon
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,6 +42,7 @@ import me.lampu.lampcord.shared.model.UserProfile
 import me.lampu.lampcord.shared.model.UserProfileMetadata
 import me.lampu.lampcord.shared.ui.kit.clickableCursor
 import me.lampu.lampcord.shared.ui.kit.handCursor
+import me.lampu.lampcord.shared.ui.components.ContainedLoadingIndicator
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -323,10 +327,16 @@ fun ProfileSettingsContent(
     }
 
     if (showGuildPicker) {
-        AlertDialog(
+        me.lampu.lampcord.shared.ui.components.DiscordBottomSheet(
             onDismissRequest = { showGuildPicker = false },
-            title = { Text("Select Server") },
-            text = {
+            sheetState = me.lampu.lampcord.shared.ui.components.rememberDiscordSheetState()
+        ) {
+            Column(modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
+                Text(
+                    "Select Server",
+                    style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp)
+                )
                 LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 400.dp)) {
                     item {
                         ListItem(
@@ -335,7 +345,7 @@ fun ProfileSettingsContent(
                                 selectedGuildId = null
                                 showGuildPicker = false
                             },
-                            leadingContent = { Icon(Icons.Rounded.Public, null) }
+                            leadingContent = { Icon(Icons.Rounded.Public(), null) }
                         )
                     }
                     items(guilds) { guild ->
@@ -358,9 +368,8 @@ fun ProfileSettingsContent(
                         )
                     }
                 }
-            },
-            confirmButton = { TextButton(onClick = { showGuildPicker = false }) { Text(stringResource(Res.string.cancel)) } }
-        )
+            }
+        }
     }
 
     if (showColorPicker) {
@@ -435,7 +444,7 @@ fun ProfileSettingsContent(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (selectedGuildId == null) {
-                    Icon(Icons.Rounded.Public, null, modifier = Modifier.size(32.dp))
+                    Icon(Icons.Rounded.Public(), null, modifier = Modifier.size(32.dp))
                 } else {
                     val iconUrl = selectedGuild?.icon?.let { "https://cdn.discordapp.com/icons/${selectedGuild.id}/$it.png?size=64" }
                     if (iconUrl != null) {
@@ -451,13 +460,13 @@ fun ProfileSettingsContent(
                     Text("Editing Profile for:", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(selectedGuild?.name ?: "Global Profile", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 }
-                Icon(Icons.Rounded.ExpandMore, null)
+                Icon(Icons.Rounded.ExpandMore(), null)
             }
         }
 
         if (isLoadingProfile) {
             Box(Modifier.fillMaxWidth().height(200.dp), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator()
+                ContainedLoadingIndicator()
             }
         } else {
             BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
@@ -488,7 +497,7 @@ fun ProfileSettingsContent(
                                 contentColor = MaterialTheme.colorScheme.onSecondaryContainer
                             )
                         ) {
-                            Icon(Icons.Rounded.History, null, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Rounded.History(), null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
                             Text("Recent Avatars")
                         }
@@ -522,7 +531,7 @@ fun ProfileSettingsContent(
                                             ),
                                             modifier = Modifier.weight(1f).fillMaxHeight(),
                                         ) {
-                                            Icon(Icons.Rounded.Delete, null, modifier = Modifier.size(18.dp))
+                                            Icon(Icons.Rounded.Delete(), null, modifier = Modifier.size(18.dp))
                                             Spacer(Modifier.width(8.dp))
                                             Text("No Avatar", maxLines = 1)
                                         }
@@ -543,7 +552,7 @@ fun ProfileSettingsContent(
                                                 }
                                                 menuState.dismiss()
                                             },
-                                            leadingIcon = { Icon(Icons.Rounded.Delete, null) }
+                                            leadingIcon = { Icon(Icons.Rounded.Delete(), null) }
                                         )
                                     }
                                 )
@@ -558,7 +567,7 @@ fun ProfileSettingsContent(
                                             ),
                                             modifier = Modifier.weight(1f).fillMaxHeight(),
                                         ) {
-                                            Icon(Icons.Rounded.Delete, null, modifier = Modifier.size(18.dp))
+                                            Icon(Icons.Rounded.Delete(), null, modifier = Modifier.size(18.dp))
                                             Spacer(Modifier.width(8.dp))
                                             Text("No Banner", maxLines = 1)
                                         }
@@ -571,7 +580,7 @@ fun ProfileSettingsContent(
                                                 bannerUri = ""
                                                 menuState.dismiss()
                                             },
-                                            leadingIcon = { Icon(Icons.Rounded.Delete, null) }
+                                            leadingIcon = { Icon(Icons.Rounded.Delete(), null) }
                                         )
                                     }
                                 )

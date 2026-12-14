@@ -9,6 +9,7 @@ import me.lampu.lampcord.shared.generated.resources.lampcord_join_dialog_title
 import me.lampu.lampcord.shared.generated.resources.lampcord_join_error_invalid_link
 import org.jetbrains.compose.resources.stringResource
 
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
@@ -28,6 +29,7 @@ import me.lampu.lampcord.shared.ui.baseplates.RegularGuildItem
 import me.lampu.lampcord.shared.ui.icons.Icons
 import me.lampu.lampcord.shared.utils.DiscordUrl
 import org.koin.compose.koinInject
+import me.lampu.lampcord.shared.ui.components.ContainedLoadingIndicator
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -98,7 +100,7 @@ fun JoinServerDialog(
                 onClick = { scope.launch { join() } }
             ) {
                 if (busy) {
-                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                    ContainedLoadingIndicator(Modifier.size(16.dp))
                     Spacer(Modifier.width(8.dp))
                 }
                 Text(stringResource(Res.string.join_guild))
@@ -118,25 +120,4 @@ fun extractInviteCode(input: String): String? {
     if (target is DiscordUrl.Target.Invite) return target.code
     return trimmed.substringBefore('?').trimEnd('/').substringAfterLast('/')
         .takeIf { it.isNotEmpty() && it.none { c -> c.isWhitespace() || c == '<' || c == '>' } }
-}
-
-@Composable
-fun AddServerRailItem(onClick: () -> Unit) {
-    Box(modifier = Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-        RegularGuildItem(
-            isSelected = false,
-            isMonogram = true,
-            onClick = onClick,
-            selectedColor = MaterialTheme.colorScheme.primary,
-            unselectedColor = MaterialTheme.colorScheme.surfaceVariant,
-            monogramSelectedColor = MaterialTheme.colorScheme.onPrimary,
-            monogramUnselectedColor = MaterialTheme.colorScheme.primary
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Add,
-                contentDescription = stringResource(Res.string.join_server_button_cta),
-                modifier = Modifier.size(28.dp)
-            )
-        }
-    }
 }

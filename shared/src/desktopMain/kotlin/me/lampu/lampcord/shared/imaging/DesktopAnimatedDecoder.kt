@@ -29,8 +29,9 @@ internal class DesktopAnimatedDecoder(
             DecodeResult(SkiaAnimatedImage(frames, timeSource, animates), isSampled = maxWidth != Int.MAX_VALUE || maxHeight != Int.MAX_VALUE)
         } else {
             val codec = Codec.makeFromData(Data.makeFromBytes(data))
-            val frameSource = SkiaCodecFrameSource(codec, codec.width, codec.height)
-            DecodeResult(SkiaAnimatedImage(frameSource, timeSource, animates), isSampled = false)
+            val (outW, outH) = scaledAnimatedSize(codec.width, codec.height, maxWidth, maxHeight)
+            val frameSource = SkiaCodecFrameSource(codec, outW, outH)
+            DecodeResult(SkiaAnimatedImage(frameSource, timeSource, animates), isSampled = outW != codec.width || outH != codec.height)
         }
     }
 
@@ -63,7 +64,7 @@ private fun isAnimatable(source: BufferedSource): Boolean {
     source.peek().use { peeked -> peeked.read(head, HEADER_BYTES) }
     val bytes = head.snapshot().toByteArray()
 
-    if (bytes.startsWith(PNG_SIGNATURE)) return hasApngChunk(bytes)
+    if (bytes.startsWith(PNG_SIGNATURE)) return hasApngChunk(source)
 
     if (bytes.size >= 6) {
         val header = String(bytes, 0, 6, Charsets.US_ASCII)
@@ -78,6 +79,21 @@ private fun isAnimatable(source: BufferedSource): Boolean {
     }
     return false
 }
+
+private fun hasApngChunk(source: BufferedSource): Boolean = runCatching {
+    source.peek().use { peeked ->
+        peeked.skip(8L)
+        while (true) {
+            val length = peeked.readInt()
+            if (length < 0) return@use false
+            val type = peeked.readUtf8(4L)
+            if (type == "acTL") return@use true
+            if (type == "IDAT" || type == "IEND") return@use false
+            peeked.skip(length.toLong() + 4L)
+        }
+        false
+    }
+}.getOrDefault(false)
 
 private fun hasApngChunk(bytes: ByteArray): Boolean {
     var pos = 8
@@ -97,6 +113,13 @@ private fun readIntBigEndian(bytes: ByteArray, offset: Int): Int =
         ((bytes[offset + 1].toInt() and 0xFF) shl 16) or
         ((bytes[offset + 2].toInt() and 0xFF) shl 8) or
         (bytes[offset + 3].toInt() and 0xFF)
+
+private fun scaledAnimatedSize(srcW: Int, srcH: Int, maxW: Int, maxH: Int): Pair<Int, Int> {
+    val capW = if (maxW == Int.MAX_VALUE) 720 else maxW
+    val capH = if (maxH == Int.MAX_VALUE) 720 else maxH
+    val scale = minOf(capW.toDouble() / srcW, capH.toDouble() / srcH, 1.0)
+    return (srcW * scale).toInt().coerceAtLeast(1) to (srcH * scale).toInt().coerceAtLeast(1)
+}
 
 private fun ByteArray.startsWith(prefix: ByteArray): Boolean {
     if (size < prefix.size) return false

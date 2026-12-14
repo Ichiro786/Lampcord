@@ -35,27 +35,49 @@ fun MainAdaptiveScaffold(
     navigationStore: NavigationStore = koinInject(),
     profileStore: ProfileStore = koinInject(),
     userStore: UserStore = koinInject(),
-    voiceStore: VoiceStore = koinInject()
+    voiceStore: VoiceStore = koinInject(),
+    onExitApp: () -> Unit = {}
 ) {
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val widthBreakpoint = calculateWidthBreakpoint(maxWidth)
-        val platform = getPlatformName()
-        val isDesktop = platform == "desktop" || platform == "macos" || platform == "windows" || platform == "linux"
 
-        when (widthBreakpoint) {
-            WindowWidthBreakpoint.COMPACT -> {
-                MobileBaseplate(navigationStore, profileStore, userStore, voiceStore)
-            }
-            WindowWidthBreakpoint.MEDIUM -> {
-                if (isDesktop) {
-                    DesktopBaseplate(navigationStore, profileStore, voiceStore, widthBreakpoint)
-                } else {
-                    MobileBaseplate(navigationStore, profileStore, userStore, voiceStore)
+        if (usesDesktopBaseplate(maxWidth)) {
+            DesktopBaseplate(navigationStore, profileStore, voiceStore, widthBreakpoint)
+        } else {
+            MobileBaseplate(
+                navigationStore = navigationStore,
+                profileStore = profileStore,
+                userStore = userStore,
+                voiceStore = voiceStore,
+                onExitApp = onExitApp
+            )
+        }
+
+        val channelApi: me.lampu.lampcord.shared.api.ChannelApi = koinInject()
+        val selectedGuildId = navigationStore.selectedGuild?.id
+        LaunchedEffect(selectedGuildId) {
+            val guild = navigationStore.selectedGuild ?: return@LaunchedEffect
+            if (navigationStore.isOnboardingDismissed(guild.id)) return@LaunchedEffect
+            val onboarding = runCatching { channelApi.getGuildOnboarding(guild.id) }.getOrNull() ?: return@LaunchedEffect
+            val hasInOnboarding = onboarding.prompts.any { it.in_onboarding }
+            if (hasInOnboarding) {
+                val completed = runCatching { channelApi.hasCompletedOnboarding(guild.id) }.getOrNull()
+                if (completed == false) {
+                    navigationStore.isChannelsAndRolesVisible = true
                 }
             }
-            WindowWidthBreakpoint.EXPANDED, WindowWidthBreakpoint.LARGE, WindowWidthBreakpoint.EXTRA_LARGE -> {
-                DesktopBaseplate(navigationStore, profileStore, voiceStore, widthBreakpoint)
-            }
         }
+    }
+}
+
+/** Whether a window this wide uses the multi-column desktop layout. */
+@Composable
+fun usesDesktopBaseplate(width: androidx.compose.ui.unit.Dp): Boolean {
+    val platform = getPlatformName()
+    val isDesktop = platform == "desktop" || platform == "macos" || platform == "windows" || platform == "linux"
+    return when (calculateWidthBreakpoint(width)) {
+        WindowWidthBreakpoint.COMPACT -> false
+        WindowWidthBreakpoint.MEDIUM -> isDesktop
+        WindowWidthBreakpoint.EXPANDED, WindowWidthBreakpoint.LARGE, WindowWidthBreakpoint.EXTRA_LARGE -> true
     }
 }

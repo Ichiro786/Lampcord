@@ -7,6 +7,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
+import me.lampu.lampcord.shared.ui.icons.Icon
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -19,13 +20,19 @@ import me.lampu.lampcord.shared.ui.components.settings.*
 import me.lampu.lampcord.shared.ui.icons.Icons
 import me.lampu.lampcord.shared.utils.getPlatformName
 import me.lampu.lampcord.shared.generated.resources.Res
-import me.lampu.lampcord.shared.generated.resources.lampcord_settings_hide_nav_labels
+import me.lampu.lampcord.shared.generated.resources.lampcord_settings_slim_nav_bar
+import me.lampu.lampcord.shared.generated.resources.lampcord_settings_slim_nav_bar_desc
+import me.lampu.lampcord.shared.generated.resources.lampcord_settings_floating_nav_bar
+import me.lampu.lampcord.shared.generated.resources.lampcord_settings_floating_nav_bar_desc
+import me.lampu.lampcord.shared.generated.resources.lampcord_settings_top_bar
+import me.lampu.lampcord.shared.generated.resources.lampcord_settings_top_bar_desc
 import me.lampu.lampcord.shared.generated.resources.lampcord_settings_nav_dm
 import me.lampu.lampcord.shared.generated.resources.lampcord_settings_nav_home
 import me.lampu.lampcord.shared.generated.resources.lampcord_settings_nav_you
 import me.lampu.lampcord.shared.generated.resources.lampcord_settings_navigation
 import me.lampu.lampcord.shared.generated.resources.lampcord_settings_tab_order
 import me.lampu.lampcord.shared.generated.resources.lampcord_settings_tabs_visibility
+import me.lampu.lampcord.shared.generated.resources.lampcord_settings_bars
 import me.lampu.lampcord.shared.generated.resources.lampcord_settings_you_bar
 import me.lampu.lampcord.shared.generated.resources.mentions
 import me.lampu.lampcord.shared.generated.resources.search
@@ -108,11 +115,32 @@ private fun NavigationSettingsContent(
                     title = labelYou,
                     checked = settingsStore.showNavSettings,
                     onCheckedChange = { settingsStore.showNavSettings = it }
+                )
+            )
+        )
+
+        Spacer(Modifier.height(16.dp))
+
+        Material3SettingsGroup(
+            title = stringResource(Res.string.lampcord_settings_bars),
+            items = listOf(
+                switchSettingsItem(
+                    title = stringResource(Res.string.lampcord_settings_slim_nav_bar),
+                    description = stringResource(Res.string.lampcord_settings_slim_nav_bar_desc),
+                    checked = settingsStore.slimNavBar,
+                    onCheckedChange = { settingsStore.slimNavBar = it }
                 ),
                 switchSettingsItem(
-                    title = stringResource(Res.string.lampcord_settings_hide_nav_labels),
-                    checked = settingsStore.hideNavLabels,
-                    onCheckedChange = { settingsStore.hideNavLabels = it }
+                    title = stringResource(Res.string.lampcord_settings_floating_nav_bar),
+                    description = stringResource(Res.string.lampcord_settings_floating_nav_bar_desc),
+                    checked = settingsStore.floatingNavBar,
+                    onCheckedChange = { settingsStore.floatingNavBar = it }
+                ),
+                switchSettingsItem(
+                    title = stringResource(Res.string.lampcord_settings_top_bar),
+                    description = stringResource(Res.string.lampcord_settings_top_bar_desc),
+                    checked = settingsStore.mobileTopBar,
+                    onCheckedChange = { settingsStore.mobileTopBar = it }
                 )
             )
         )
@@ -143,8 +171,7 @@ private fun NavigationSettingsContent(
             modifier = Modifier
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            items.forEachIndexed { index, item ->
+        ) {            items.forEachIndexed { index, item ->
                 val label = when (item) {
                     "home" -> labelHome
                     "dm" -> labelDm
@@ -154,12 +181,12 @@ private fun NavigationSettingsContent(
                     else -> item
                 }
                 val icon = when (item) {
-                    "home" -> Icons.Rounded.Home
-                    "dm" -> Icons.Rounded.ChatBubble
-                    "search" -> Icons.Filled.Search
-                    "mentions" -> Icons.Rounded.AlternateEmail
-                    "you", "settings" -> Icons.Rounded.AccountCircle
-                    else -> Icons.Filled.QuestionMark
+                    "home" -> Icons.Rounded.Home()
+                    "dm" -> Icons.Rounded.ChatBubble()
+                    "search" -> Icons.Filled.Search()
+                    "mentions" -> Icons.Rounded.AlternateEmail()
+                    "you", "settings" -> Icons.Rounded.AccountCircle()
+                    else -> Icons.Filled.QuestionMark()
                 }
 
                 Surface(
@@ -188,7 +215,7 @@ private fun NavigationSettingsContent(
                                 },
                                 enabled = index > 0
                             ) {
-                                Icon(Icons.Rounded.ArrowUpward, null)
+                                Icon(Icons.Rounded.ArrowUpward(), null)
                             }
                             IconButton(
                                 onClick = {
@@ -202,7 +229,7 @@ private fun NavigationSettingsContent(
                                 },
                                 enabled = index < items.size - 1
                             ) {
-                                Icon(Icons.Rounded.ArrowDownward, null)
+                                Icon(Icons.Rounded.ArrowDownward(), null)
                             }
                         }
                     }

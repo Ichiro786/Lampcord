@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
+import me.lampu.lampcord.shared.ui.icons.Icon
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -80,7 +81,7 @@ fun PollView(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
-                        imageVector = Icons.Filled.BarChart,
+                        imageVector = Icons.Filled.BarChart(),
                         contentDescription = null,
                         modifier = Modifier.size(18.dp),
                         tint = MaterialTheme.colorScheme.primary
@@ -141,7 +142,7 @@ fun PollView(
                                     ) {
                                         if (meVoted) {
                                             Icon(
-                                                imageVector = Icons.Filled.Check,
+                                                imageVector = Icons.Filled.Check(),
                                                 contentDescription = "Voted",
                                                 modifier = Modifier.size(16.dp),
                                                 tint = MaterialTheme.colorScheme.primary
@@ -272,19 +273,42 @@ fun PollView(
                                         val toRemove = myVotedAnswerIds - selectedAnswerIds
                                         val toAdd = selectedAnswerIds - myVotedAnswerIds
 
-                                        var updatedMsg: Message? = null
+                                        var ok = true
                                         for (ansId in toRemove) {
-                                            updatedMsg = messageApi.unvotePollAnswer(channelId, messageId, ansId) ?: updatedMsg
+                                            ok = messageApi.unvotePollAnswer(channelId, messageId, ansId) && ok
                                         }
                                         for (ansId in toAdd) {
-                                            updatedMsg = messageApi.votePollAnswer(channelId, messageId, ansId) ?: updatedMsg
+                                            ok = messageApi.votePollAnswer(channelId, messageId, ansId) && ok
                                         }
 
-                                        if (updatedMsg != null) {
-                                            updatedMsg.poll?.let { currentPoll = it }
+                                        if (ok) {
+                                            // Discord poll vote endpoints return 204; update local state optimistically.
+                                            val nextSelected = selectedAnswerIds
+                                            val updatedCounts = currentPoll.answers.map { answer ->
+                                                val existing = currentPoll.results?.answer_counts?.find { it.id == answer.answer_id }
+                                                val base = existing?.count ?: 0
+                                                val wasMine = myVotedAnswerIds.contains(answer.answer_id)
+                                                val isMine = nextSelected.contains(answer.answer_id)
+                                                val delta = when {
+                                                    wasMine == isMine -> 0
+                                                    isMine -> 1
+                                                    else -> -1
+                                                }
+                                                me.lampu.lampcord.shared.model.PollAnswerCount(
+                                                    id = answer.answer_id,
+                                                    count = (base + delta).coerceAtLeast(0),
+                                                    me_voted = isMine
+                                                )
+                                            }
+                                            currentPoll = currentPoll.copy(
+                                                results = me.lampu.lampcord.shared.model.PollResults(
+                                                    is_finalized = currentPoll.results?.is_finalized == true,
+                                                    answer_counts = updatedCounts
+                                                )
+                                            )
+                                            showResults = true
                                         }
                                         isSubmitting = false
-                                        showResults = true
                                     }
                                 }
                             },

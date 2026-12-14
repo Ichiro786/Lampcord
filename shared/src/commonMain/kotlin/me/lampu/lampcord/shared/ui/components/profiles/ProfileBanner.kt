@@ -11,8 +11,14 @@ import me.lampu.lampcord.shared.generated.resources.user_settings_profile_banner
 import org.jetbrains.compose.resources.stringResource
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -24,6 +30,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
+import me.lampu.lampcord.shared.ui.icons.Icon
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -36,6 +43,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import me.lampu.lampcord.shared.model.UserProfile
 import me.lampu.lampcord.shared.model.EmbedImage
+import me.lampu.lampcord.shared.settings.Settings
 import me.lampu.lampcord.shared.state.*
 import me.lampu.lampcord.shared.ui.components.AsyncImage
 import me.lampu.lampcord.shared.ui.icons.Icons
@@ -68,6 +76,7 @@ fun ProfileBanner(
     contentScale: ContentScale = ContentScale.Crop,
     onDismiss: (() -> Unit)? = null,
     onEdit: (() -> Unit)? = null,
+    onClose: (() -> Unit)? = null,
     customProfileOverride: me.lampu.lampcord.shared.model.CustomProfile? = null,
     relationshipStore: RelationshipStore = koinInject(),
     userStore: UserStore = koinInject(),
@@ -97,6 +106,7 @@ fun ProfileBanner(
     val isBlocked = relationship?.type == 2
 
     val platform = remember { me.lampu.lampcord.shared.utils.getPlatformName() }
+    val reduceMotion = Settings.shared.reduceMotion
     BoxWithConstraints {
     val bannerHeight = remember(maxWidth, bannerHeightRatio, bannerHeightOverride, isExpanded) {
         profileBannerHeight(maxWidth, isExpanded, bannerHeightOverride, bannerHeightRatio)
@@ -105,6 +115,7 @@ fun ProfileBanner(
         modifier = Modifier
             .fillMaxWidth()
             .height(bannerHeight)
+            .clip(RoundedCornerShape(bottomStart = 16.dp, bottomEnd = 16.dp))
             .then(if (topShape != null) Modifier.clip(topShape) else Modifier)
     ) {
         val bannerUrl = if (customProfile?.banner != null) {
@@ -161,14 +172,26 @@ fun ProfileBanner(
                 )
             }
 
-            if (onEdit != null && isHovered) {
+            AnimatedVisibility(
+                visible = onEdit != null && isHovered,
+                modifier = Modifier.align(Alignment.Center),
+                enter = if (reduceMotion) {
+                    EnterTransition.None
+                } else {
+                    fadeIn(tween(160)) + slideInVertically(tween(180, easing = FastOutSlowInEasing)) { it / 4 }
+                },
+                exit = if (reduceMotion) {
+                    ExitTransition.None
+                } else {
+                    fadeOut(tween(120)) + slideOutVertically(tween(140, easing = FastOutSlowInEasing)) { it / 4 }
+                }
+            ) {
                 Surface(
-                    modifier = Modifier.align(Alignment.Center),
                     color = Color.Black.copy(alpha = 0.4f),
                     shape = CircleShape
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.Edit,
+                        imageVector = Icons.Filled.Edit(),
                         contentDescription = "Edit Banner",
                         modifier = Modifier.padding(8.dp).size(24.dp),
                         tint = Color.White
@@ -210,6 +233,32 @@ fun ProfileBanner(
             )
         }
 
+        if (onClose != null && (platform == "android" || platform == "ios")) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(
+                        top = if (platform == "android" && isExpanded) 16.dp else 8.dp,
+                        start = if (platform == "android" && isExpanded) 16.dp else 8.dp
+                    )
+            ) {
+                androidx.compose.material3.FilledTonalIconButton(
+                    onClick = onClose,
+                    modifier = Modifier.size(36.dp),
+                    colors = androidx.compose.material3.IconButtonDefaults.filledTonalIconButtonColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        contentColor = MaterialTheme.colorScheme.onSurface
+                    )
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Close(),
+                        contentDescription = "Close",
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+        }
+
         Box(
             modifier = Modifier
                 .align(Alignment.TopEnd)
@@ -218,20 +267,19 @@ fun ProfileBanner(
                     end = if (platform == "android" && isExpanded) 16.dp else 8.dp
                 )
         ) {
-            Surface(
+            androidx.compose.material3.FilledTonalIconButton(
                 onClick = { menuExpanded = true },
-                modifier = Modifier.size(32.dp),
-                shape = CircleShape,
-                color = Color.Black.copy(alpha = 0.4f),
-                contentColor = Color.White
+                modifier = Modifier.size(36.dp),
+                colors = androidx.compose.material3.IconButtonDefaults.filledTonalIconButtonColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentColor = MaterialTheme.colorScheme.onSurface
+                )
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Filled.MoreHoriz,
-                        contentDescription = "More options",
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
+                Icon(
+                    imageVector = Icons.Filled.MoreHoriz(),
+                    contentDescription = "More options",
+                    modifier = Modifier.size(20.dp)
+                )
             }
 
             DropdownMenu(
@@ -247,7 +295,7 @@ fun ProfileBanner(
                                 relationshipStore.removeFriend(user.id)
                                 menuExpanded = false
                             },
-                            leadingIcon = { Icon(Icons.Filled.PersonRemove, null) }
+                            leadingIcon = { Icon(Icons.Filled.PersonRemove(), null) }
                         )
                         DropdownMenuItem(
                             modifier = Modifier.handCursor(),
@@ -256,7 +304,7 @@ fun ProfileBanner(
                                 showNicknameDialog = true
                                 menuExpanded = false
                             },
-                            leadingIcon = { Icon(Icons.Filled.Edit, null) }
+                            leadingIcon = { Icon(Icons.Filled.Edit(), null) }
                         )
                     } else if (!isBlocked) {
                         DropdownMenuItem(
@@ -266,7 +314,7 @@ fun ProfileBanner(
                                 relationshipStore.addFriend(user.id)
                                 menuExpanded = false
                             },
-                            leadingIcon = { Icon(Icons.Filled.PersonAdd, null) }
+                            leadingIcon = { Icon(Icons.Filled.PersonAdd(), null) }
                         )
                     }
 
@@ -279,7 +327,7 @@ fun ProfileBanner(
                             relationshipStore.blockUser(user.id)
                             menuExpanded = false
                         },
-                        leadingIcon = { Icon(Icons.Filled.Block, null, tint = MaterialTheme.colorScheme.error) }
+                        leadingIcon = { Icon(Icons.Filled.Block(), null, tint = MaterialTheme.colorScheme.error) }
                     )
                 }
 
@@ -290,7 +338,7 @@ fun ProfileBanner(
                         me.lampu.lampcord.shared.utils.setClipboardText(user.id)
                         menuExpanded = false
                     },
-                    leadingIcon = { Icon(Icons.Filled.ContentCopy, null) }
+                    leadingIcon = { Icon(Icons.Filled.ContentCopy(), null) }
                 )
             }
         }

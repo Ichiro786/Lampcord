@@ -77,10 +77,10 @@ class AutocompleteStore(
                 val guildId = selectedGuild?.id
                 if (type == AutocompleteType.MENTION) {
                     if (query.isEmpty() || "everyone".contains(query, ignoreCase = true)) {
-                        results.add(AutocompleteItem(id = "everyone", title = "everyone", replacement = "@everyone", searchReplacement = "everyone", iconType = Icons.Filled.Group, inputText = "@everyone"))
+                        results.add(AutocompleteItem(id = "everyone", title = "everyone", replacement = "@everyone", searchReplacement = "everyone", iconType = { Icons.Filled.Group() }, inputText = "@everyone"))
                     }
                     if (query.isEmpty() || "here".contains(query, ignoreCase = true)) {
-                        results.add(AutocompleteItem(id = "here", title = "here", replacement = "@here", searchReplacement = "here", iconType = Icons.Filled.Group, inputText = "@here"))
+                        results.add(AutocompleteItem(id = "here", title = "here", replacement = "@here", searchReplacement = "here", iconType = { Icons.Filled.Group() }, inputText = "@here"))
                     }
                 }
 
@@ -165,7 +165,7 @@ class AutocompleteStore(
                         AutocompleteItem(
                             id = role.id,
                             title = role.name,
-                            iconType = Icons.Filled.Group,
+                            iconType = { Icons.Filled.Group() },
                             replacement = "<@&${role.id}>",
                             searchReplacement = role.name,
                             color = if (primaryInt != 0) Color(primaryInt or 0xFF000000.toInt()) else null,
@@ -200,12 +200,12 @@ class AutocompleteStore(
                         id = channel.id,
                         title = channel.name ?: "unnamed",
                         subtitle = categoryName,
-                        iconType = when (channel.type) {
-                            15 -> Icons.Rounded.Forum
-                            2, 13 -> Icons.AutoMirrored.Filled.VolumeUp
-                            5 -> Icons.Filled.Campaign
-                            else -> Icons.Filled.Tag
-                        },
+                        iconType = { when (channel.type) {
+                            15 -> Icons.Rounded.Forum()
+                            2, 13 -> Icons.AutoMirrored.Filled.VolumeUp()
+                            5 -> Icons.Filled.Campaign()
+                            else -> Icons.Filled.Tag()
+                        } },
                         replacement = if (isSearch) channel.id else "<#${channel.id}>",
                         searchReplacement = channel.id,
                         inputText = if (isSearch) channel.id else "#${channel.name ?: ""}"
@@ -213,9 +213,10 @@ class AutocompleteStore(
                 })
             }
             AutocompleteType.COMMAND -> {
-                val commands = commandStore.availableCommands.filter { cmd ->
-                    cmd.name.contains(query, ignoreCase = true) 
-                }.take(10)
+                val commands = (commandStore.availableCommands +
+                    commandStore.availableBuiltInCommands(selectedGuild, selectedChannel))
+                    .filter { cmd -> cmd.name.contains(query, ignoreCase = true) }
+                    .take(10)
                 results.addAll(commands.map { command ->
                     val app = commandStore.availableApplications.find { it.id == command.application_id }
                     AutocompleteItem(
@@ -378,10 +379,10 @@ class AutocompleteStore(
         val newResults = mutableListOf<AutocompleteItem>()
         if (type == AutocompleteType.MENTION) {
             if (query.isEmpty() || "everyone".contains(query, ignoreCase = true)) {
-                newResults.add(AutocompleteItem(id = "everyone", title = "everyone", replacement = "@everyone", searchReplacement = "everyone", iconType = Icons.Filled.Group, inputText = "@everyone"))
+                newResults.add(AutocompleteItem(id = "everyone", title = "everyone", replacement = "@everyone", searchReplacement = "everyone", iconType = { Icons.Filled.Group() }, inputText = "@everyone"))
             }
             if (query.isEmpty() || "here".contains(query, ignoreCase = true)) {
-                newResults.add(AutocompleteItem(id = "here", title = "here", replacement = "@here", searchReplacement = "here", iconType = Icons.Filled.Group, inputText = "@here"))
+                newResults.add(AutocompleteItem(id = "here", title = "here", replacement = "@here", searchReplacement = "here", iconType = { Icons.Filled.Group() }, inputText = "@here"))
             }
         }
         
@@ -396,7 +397,7 @@ class AutocompleteStore(
                 AutocompleteItem(
                     id = role.id,
                     title = role.name,
-                    iconType = Icons.Filled.Group,
+                    iconType = { Icons.Filled.Group() },
                     replacement = "<@&${role.id}>",
                     searchReplacement = role.name,
                     color = if (primaryInt != 0) Color(primaryInt or 0xFF000000.toInt()) else null,
