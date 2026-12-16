@@ -210,7 +210,8 @@ kotlin {
                 implementation(libs.androidx.credentials.play.services)
                 implementation(libs.coil.gif)
                 implementation(libs.shizuku.api)
-                implementation(libs.shizuku.provider)
+                // api: androidApp's manifest declares ShizukuProvider, so lintRelease must see the class.
+                api(libs.shizuku.provider)
 
                 implementation(libs.androidx.navigation3.ui)
             }
