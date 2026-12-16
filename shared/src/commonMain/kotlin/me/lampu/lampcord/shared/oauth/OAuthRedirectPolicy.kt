@@ -19,6 +19,8 @@ internal object OAuthRedirectPolicy {
         val isHttps = scheme == "https"
         val isLoopbackHttp = scheme == "http" && parsed.host in LOOPBACK_HOSTS
         val isCustom = !isHttps && !isLoopbackHttp
+        // Plain http is only safe on loopback; a remote http redirect would leak the code in clear text.
+        if (scheme == "http" && !isLoopbackHttp) return Validation(error = "invalid_redirect")
         val fromRpc = request.source == OAuthRequestSource.DESKTOP_RPC
 
         // For RPC we never navigate to the redirect; we only extract the code.

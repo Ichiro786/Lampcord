@@ -62,8 +62,9 @@ fun GitHubRelease.assetVersion(asset: GitHubAsset, target: UpdateTarget): String
     val start = name.lastIndexOf("lampcord-")
     if (start < 0) return null
     var tail = name.substring(start + "lampcord-".length)
-    if (tail.endsWith(target.extension, ignoreCase = true)) {
-        tail = tail.dropLast(target.extension.length)
+    // Drop the dot too, or build metadata like "+d0f23f1" swallows it ("+d0f23f1.").
+    if (tail.endsWith(".${target.extension}", ignoreCase = true)) {
+        tail = tail.dropLast(target.extension.length + 1)
     }
     return VERSION_IN_NAME.find(tail)?.groupValues?.get(1)
 }
