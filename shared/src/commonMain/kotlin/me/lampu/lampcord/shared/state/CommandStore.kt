@@ -7,6 +7,7 @@ import me.lampu.lampcord.shared.api.GuildApi
 import me.lampu.lampcord.shared.api.UserApi
 import me.lampu.lampcord.shared.gateway.GatewayManager
 import me.lampu.lampcord.shared.model.*
+import me.lampu.lampcord.shared.settings.Settings
 import me.lampu.lampcord.shared.utils.getCurrentTimeMillis
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -35,10 +36,22 @@ class CommandStore(
     var activeOptionName by mutableStateOf<String?>(null)
 
     fun activateCommand(command: ApplicationCommand) {
+        if (activeCommand?.id == command.id && activeCommand?.application_id == command.application_id) {
+            activeOptionName = activeOptionName ?: firstFillableOptionName()
+            return
+        }
         activeCommand = command
         commandOptions.clear()
         resetSubCommand()
-        activeOptionName = null
+        activeOptionName = firstFillableOptionName()
+    }
+
+    fun syncActiveCommand(command: ApplicationCommand?) {
+        if (command == null) {
+            if (activeCommand != null) clearActiveCommand()
+            return
+        }
+        activateCommand(command)
     }
 
     fun clearActiveCommand() {
@@ -57,8 +70,15 @@ class CommandStore(
     }
 
     fun isGroupSelected() = selectedGroup != null
-    fun selectGroup(option: ApplicationCommandOption?) { selectedGroup = option; selectedSubCommand = null }
-    fun selectSubCommand(option: ApplicationCommandOption?) { selectedSubCommand = option }
+    fun selectGroup(option: ApplicationCommandOption?) {
+        selectedGroup = option
+        selectedSubCommand = null
+        activeOptionName = firstFillableOptionName()
+    }
+    fun selectSubCommand(option: ApplicationCommandOption?) {
+        selectedSubCommand = option
+        activeOptionName = firstFillableOptionName()
+    }
 
     fun setCommands(commands: List<ApplicationCommand>, applications: List<Application>) {
         availableCommands.clear()
@@ -108,13 +128,15 @@ class CommandStore(
         selectedSubCommand = null
     }
 
-    private fun leafOptions(): List<ApplicationCommandOption> {
+    fun leafOptions(): List<ApplicationCommandOption> {
         val cmd = activeCommand ?: return emptyList()
         val opts = selectedGroup?.options
             ?: selectedSubCommand?.options
             ?: cmd.options.orEmpty()
         return opts.filter { it.type != OPTION_SUB_COMMAND && it.type != OPTION_SUB_COMMAND_GROUP }
     }
+
+    fun firstFillableOptionName(): String? = leafOptions().firstOrNull()?.name
 
     fun hasSubcommands(): Boolean {
         val cmd = activeCommand ?: return false
@@ -263,7 +285,8 @@ class CommandStore(
                 )
                 return
             }
-            val token = restClient.token
+            val token = restClient.token?.takeIf { it.isNotBlank() }
+                ?: Settings.shared.discordToken.takeIf { it.isNotBlank() }
             if (token.isNullOrBlank()) {
                 addEphemeralLocalMessage(channel.id, "No token is currently stored.")
             } else {

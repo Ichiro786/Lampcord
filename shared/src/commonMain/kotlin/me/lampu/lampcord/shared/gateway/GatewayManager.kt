@@ -158,6 +158,7 @@ class GatewayManager(
     private var connectionToken: String? = null
 
     private val qosState = QosState()
+    private val qosLock = me.lampu.lampcord.shared.utils.PlatformLock()
     private var clientHeartbeatSession: ClientHeartbeatSession? = null
     // Same launch identity as REST's X-Super-Properties, so both look like one client launch.
     private val clientLaunchId get() = rest.launchId
@@ -169,6 +170,7 @@ class GatewayManager(
     private val maxReconnectDelay = 30.seconds
 
     private val subscriptions = GuildSubscriptionsState()
+    private val subscriptionsLock = me.lampu.lampcord.shared.utils.PlatformLock()
 
     private fun canResume(): Boolean = sessionId != null && lastSequence != null
 
@@ -374,7 +376,7 @@ class GatewayManager(
     }
 
     fun clearSubscriptions() {
-        synchronized(subscriptions) { subscriptions.reset() }
+        me.lampu.lampcord.shared.utils.platformSynchronized(subscriptionsLock) { subscriptions.reset() }
         clearSession()
         connectionToken = null
         // A logout or account switch must not carry the old account's activities over.
@@ -562,7 +564,7 @@ class GatewayManager(
 
     private suspend fun sendHeartbeat() {
         val payload = if (isDesktopClient) {
-            val qos = synchronized(qosState) { qosState.consume() }
+            val qos = me.lampu.lampcord.shared.utils.platformSynchronized(qosLock) { qosState.consume() }
             GatewayPayload(
                 op = OP_QOS_HEARTBEAT,
                 d = buildJsonObject {
@@ -590,7 +592,7 @@ class GatewayManager(
         foregroundJob?.cancel()
         foregroundJob = scope.launch {
             AppVisibilityStore.isVisible.collect { foregrounded ->
-                val sendNow = synchronized(qosState) {
+                val sendNow = me.lampu.lampcord.shared.utils.platformSynchronized(qosLock) {
                     qosState.handleActiveStateChange(Qos.forForeground(foregrounded))
                 }
                 if (sendNow && authenticated) {
@@ -1015,7 +1017,7 @@ class GatewayManager(
     }
 
     fun sendSubscription(guildId: String) {
-        val frames = synchronized(subscriptions) {
+        val frames = me.lampu.lampcord.shared.utils.platformSynchronized(subscriptionsLock) {
             subscriptions.selectedGuild = guildId
             subscriptions.subscribeToGuild(guildId)
             subscriptions.flush()
@@ -1024,7 +1026,7 @@ class GatewayManager(
     }
 
     fun sendLazyRequest(guildId: String, channelId: String, listId: String, ranges: List<List<Int>>, isThread: Boolean = false) {
-        val frames = synchronized(subscriptions) {
+        val frames = me.lampu.lampcord.shared.utils.platformSynchronized(subscriptionsLock) {
             subscriptions.selectedGuild = guildId
             subscriptions.selectedChannel = channelId
             subscriptions.membersVisible = true
@@ -1047,7 +1049,7 @@ class GatewayManager(
     }
 
     private fun connectionOpen(fresh: Boolean): List<kotlinx.serialization.json.JsonObject> =
-        synchronized(subscriptions) { subscriptions.connectionOpen(fresh) }
+        me.lampu.lampcord.shared.utils.platformSynchronized(subscriptionsLock) { subscriptions.connectionOpen(fresh) }
 
     fun sendVoiceStateUpdate(guildId: String?, channelId: String?, selfMute: Boolean = false, selfDeaf: Boolean = false, selfVideo: Boolean = false) {
         val payload = GatewayPayload(
