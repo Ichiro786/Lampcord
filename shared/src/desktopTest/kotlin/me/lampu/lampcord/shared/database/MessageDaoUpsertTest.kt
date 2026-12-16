@@ -11,6 +11,12 @@ private class FakeMessageDao : MessageDao {
         stored = message
     }
 
+    override suspend fun insertIgnore(message: MessageEntity): Long {
+        if (stored?.id == message.id) return -1L
+        stored = message
+        return 1L
+    }
+
     override suspend fun update(message: MessageEntity) {
         stored = message
     }
@@ -31,6 +37,10 @@ private class FakeMessageDao : MessageDao {
 
     override suspend fun clearAll() {
         stored = null
+    }
+
+    override suspend fun pruneUnremarkable(cutoffIso: String) {
+        stored = stored?.takeUnless { !it.isDeleted && it.oldContent == null && it.timestamp < cutoffIso }
     }
 }
 

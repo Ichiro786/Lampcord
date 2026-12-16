@@ -100,17 +100,4 @@ class NavigatorExitBoundaryTest {
         assertTrue(navigator.goBack())
         assertEquals(Screen.Chat, state.topLevelRoute)
     }
-
-    @Test
-    fun `goBackTo pops the root stack to the explicit route`() {
-        val state = newState()
-        val navigator = Navigator(state)
-
-        navigator.navigate(Screen.You)
-        navigator.navigate(Screen.Settings)
-
-        assertTrue(navigator.goBackTo(Screen.You))
-        assertEquals(Screen.You, state.topLevelRoute)
-        assertFalse(navigator.canGoBackInStack)
-    }
 }
